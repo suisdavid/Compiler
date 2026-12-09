@@ -65,7 +65,7 @@ class Builder:
         self.block+=f"    {res} = freeze %Internal.Unit zeroinitializer\n"
         return IRType(type="()",identifier=res)
 
-    def PhiTrans(self,type:IRType)->IRType:#used specially for phiMap when type0 and type1 are pointers
+    def PhiTrans(self,type:IRType)->IRType:#used specially for phiMap when type0 and type1 are pointers/constants
         if type.type.startswith("&") or type.type.startswith("Box<"):
             temp=self.GenTempName()
             self.block+=f'    {temp} = getelementptr i32, ptr {type.identifier}, i32 0\n'

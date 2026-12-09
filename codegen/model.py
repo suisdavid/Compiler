@@ -2,6 +2,15 @@ from __future__ import annotations
 from dataclasses import dataclass,field
 from enum import Enum
 
+class VarSegment:
+    def __init__(self,id:int,l:int,r:int):
+        self.id=id
+        self.l=l
+        self.r=r
+        self.reg=-1
+    def __lt__(self,other):
+        return self.l<other.l
+
 class Opcode(Enum):
     ADD = 1
     SUB = 2 

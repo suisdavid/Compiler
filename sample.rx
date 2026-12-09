@@ -1,58 +1,59 @@
 use rx::core::*;
 
-#[derive(Clone, PartialEq, Eq)]
-struct Node {
-    key: i32,
-    children: Vec<Box<Node>>,
+fn next(state: &mut u32) -> u32 {
+    *state ^= *state << 13u32;
+    *state ^= *state >> 17u32;
+    *state ^= *state << 5u32;
+    *state
 }
-impl Node {
-    fn leaf(key: i32) -> Self {
-        Self {
-            key: key,
-            children: Vec::<Box<Node>>::new(),
-        }
+
+fn checksum(a: &Vec<i32>) -> i32 {
+    let mut hash = 2166136261u32;
+    let mut i = 0usize;
+    while i < a.len() {
+        hash = (hash ^ (a[i] as u32)) * 16777619u32;
+        i += 1usize;
     }
-    fn total(&self) -> i32 {
-        let mut sum = self.key;
-        let mut i = 0usize;
-        while i < self.children.len() {
-            sum += self.children[i].total();
-            i += 1usize;
-        }
-        sum
-    }
-    fn alter(&mut self, delta: i32) {
-        self.key += delta;
-        let mut i = 0usize;
-        while i < self.children.len() {
-            self.children[i].alter(delta + 1);
-            i += 1usize;
-        }
-    }
+    hash as i32
 }
-fn build(depth: i32, seed: i32) -> Node {
-    let mut n = Node::leaf(seed);
-    if depth > 0 {
-        n.children
-            .push(Box::<Node>::new(build(depth - 1, seed * 2)));
-        n.children
-            .push(Box::<Node>::new(build(depth - 1, seed * 2 + 1)));
-    }
-    n
-}
+
 fn main() {
-    let depth = get_i32();
-    let seed = get_i32();
-    let root = build(depth, seed);
-    let mut copy = Node::clone(&root);
-    println_i32((root == copy) as i32);
-    copy.alter(1);
-    println_i32(root.total());
-    println_i32(copy.total());
-    println_i32((root != copy) as i32);
-    if copy.children.len() > 0usize {
-        let removed = copy.children.remove(0);
-        println_i32(removed.total());
-        println_i32(copy.total());
+    let n = get_i32() as usize;
+    let mut seed = get_i32() as u32;
+    let mut d = Vec::<i32>::new();
+    let mut i = 0usize;
+    while i < n {
+        let mut j = 0usize;
+        while j < n {
+            let r = next(&mut seed);
+            let value = if i == j {
+                0
+            } else if r % 5u32 == 0u32 {
+                1000000
+            } else {
+                (r % 100u32) as i32 + 1
+            };
+            d.push(value);
+            j += 1usize;
+        }
+        i += 1usize;
     }
+    let mut k = 0usize;
+    while k < n {
+        i = 0usize;
+        while i < n {
+            let mut j = 0usize;
+            while j < n {
+                let candidate = d[i * n + k] + d[k * n + j];
+                if candidate < d[i * n + j] {
+                    d[i * n + j] = candidate;
+                }
+                j += 1usize;
+            }
+            i += 1usize;
+        }
+        k += 1usize;
+    }
+    println_i32(checksum(&d));
+    println_i32(d[n - 1usize]);
 }

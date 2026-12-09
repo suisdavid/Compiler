@@ -21,3 +21,7 @@ dev/
 *.profile
 !runtime.s
 *.l
+run.sh
+virtual.sh
+baseline.md
+notes.md

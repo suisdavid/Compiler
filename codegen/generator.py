@@ -3,11 +3,12 @@ from dataclasses import dataclass,field
 from codegen.model import *
 from utils.util import util
 
+
 #next update: free variables when they're no longer used
 class Generator:
     class Allocator: #for register allocating
         def __init__(self,phiMap:dict[str,str]):
-            self.in_use=[0]*32
+            self.segOfUse=[set() for _ in range(32)]
             self.stk_offset=0
             self.rbp_offset=8#for rbp_addr and ret_addr
             self.varpos={}#varName to position(Position)
@@ -15,13 +16,6 @@ class Generator:
 
         def addUnit(self,varName:str):
             self.varpos[varName]=Position(reg=False,id=0,const=True)
-
-        def find_usable_reg(self)->int:
-            for name in util.useregs:
-                idx=util.regMap[name]
-                if self.in_use[idx]==0:
-                    return idx
-            return -1 
         
         def allocate(self,varName:str,varSize:int=4,is_param:bool=False)->Position:
             if not varName.startswith("%"): #immediate number
@@ -39,23 +33,13 @@ class Generator:
             pos=self.varpos.get(varName)
             if pos:
                 return pos
-            else:
+            else:#do not allocate registers for local variables in Allocator. It is done in Optimize
                 if is_param==True:
-                    if varSize<=4 and 0 in self.in_use[util.paramStart:util.paramStart+util.paramNum]:
-                        idx=self.in_use[util.paramStart:].index(0)+util.paramStart
-                        self.in_use[idx]=1
-                        self.varpos[varName]=Position(reg=True,id=idx)
-                    else:
-                        self.rbp_offset+=varSize
-                        self.varpos[varName]=Position(reg=False,id=-(self.rbp_offset-varSize))#<0 indicates rbp offset
+                    self.rbp_offset+=varSize
+                    self.varpos[varName]=Position(reg=False,id=-(self.rbp_offset-varSize))#<0 indicates rbp offset
                 else:
-                    idx=self.find_usable_reg()
-                    if varSize<=4 and idx!=-1:
-                        self.in_use[idx]=1
-                        self.varpos[varName]=Position(reg=True,id=idx)
-                    else:
-                        self.stk_offset+=varSize
-                        self.varpos[varName]=Position(reg=False,id=self.stk_offset-varSize)#>=0 indicates rsp offset
+                    self.stk_offset+=varSize
+                    self.varpos[varName]=Position(reg=False,id=self.stk_offset-varSize)#>=0 indicates rsp offset
                 return self.varpos[varName]
             
         def free(self,varName:str):
@@ -84,7 +68,7 @@ class Generator:
     def Emit(self,opcode:int,rd:int,r1:int,r2:int=0,label:str=None):
         if opcode==Opcode.LUI:
             r1%=(1<<20)
-        self.ops.append(Op(opcode=opcode,rd=rd,r1=r1,r2=r2,label=label))
+        self.asm.append(Op(opcode=opcode,rd=rd,r1=r1,r2=r2,label=label))
 
     def GetStackOffset(self,offset:int,sp:bool=True)->tuple[int,int]:#non-negative offset to rsp/rbp, returns (rs1,imm)
         r0=util.regMap['sp'] if sp else util.regMap['gp']
@@ -191,7 +175,7 @@ class Generator:
     def Mov(self,new_pos:Position,prev_pos:Position):#Mov four bytes from prev_pos to new_pos
         self.ArithmeticEmit(Opcode.ADDI,new_pos,self.PutInReg(prev_pos),0)
 
-    def Call(self,caller:FunctionDescriptions,callee:str,paramList:list[tuple[int,str]],retval:str=None,retsize:int=0):
+    def Call(self,instructionId:int,caller:FunctionDescriptions,callee:str,paramList:list[tuple[int,str]],retval:str=None,retsize:int=0):
         #step 1: put in_use local and param registers into stack
         conflict=[]
         caller_allocator=self.functionAllocators[caller.identifier]
@@ -201,9 +185,13 @@ class Generator:
         ra=util.regMap['ra']
         a0=util.regMap['a0']
         for i in range(32):
-            if caller_allocator.in_use[i]:
-                conflict.append(i)
-                self.Emit(Opcode.SW,i,sp,len(conflict)*(-4))
+            while len(caller_allocator.segOfUse[i])>0 and min(caller_allocator.segOfUse[i])[1]<=instructionId:
+                caller_allocator.segOfUse[i].discard(min(caller_allocator.segOfUse[i]))
+            if len(caller_allocator.segOfUse[i])>0:
+                x=min(caller_allocator.segOfUse[i])
+                if x[0]<instructionId and x[1]>instructionId:
+                    conflict.append(i)
+                    self.Emit(Opcode.SW,i,sp,len(conflict)*(-4))
         offset=len(conflict)*4+self.callOffset[callee]
         self.Add(sp,-offset)
         self.Emit(Opcode.SW,gp,sp,-8)#store previous rbp
@@ -217,7 +205,7 @@ class Generator:
                 new_pos=Position(reg=False,id=-new_pos.id-8)
             if prev_pos.reg==False and prev_pos.const==False and prev_pos.id>=0:#updated rsp effect
                 prev_pos=Position(reg=False,id=prev_pos.id+offset)
-            elif prev_pos.reg:#retrieve from stack
+            elif prev_pos.reg and prev_pos.id in conflict:#retrieve from stack
                 prev_pos=Position(reg=False,id=offset-4*(conflict.index(prev_pos.id)+1))
 
             if size==0:
@@ -264,34 +252,236 @@ class Generator:
     #function calling paradigm: ra store pc next,push stack addr into stack register, rsp-=offset; store used registers and params in reserved registers/ stack; jmp; retrieve stack addr
     def Register(self,function:FunctionDescriptions):
         #allocate params
+        freeParamRegs=[0]*util.paramNum
+        self.varId={}
+        self.varStorable=[]
+        self.varName=[]
         allocator=self.Allocator(function.phiMap)
         if function.ret_size>4:
             allocator.allocate(f"%param0",function.ret_size,True)#retval
         for i in range(function.param_num):
-            allocator.allocate(f"%param{i+1}",util.GetIRAllocSize(function.param_types[i]),True)
+            size=util.GetIRAllocSize(function.param_types[i])
+            self.varId[f"%param{i+1}"]=i
+            self.varStorable.append(size<=4)
+            self.varName.append(f"%param{i+1}")
+            if size<=4 and 0 in freeParamRegs:
+                idx=freeParamRegs.index(0)
+                allocator.varpos[f"%param{i+1}"]=Position(reg=True,id=util.paramStart+idx)
+                freeParamRegs[idx]=1
+            else:
+                allocator.allocate(f"%param{i+1}",size,True)
+                                  
+        self.varCnt=self.paramNum=function.param_num
         self.functionAllocators[function.identifier]=allocator
         self.callOffset[function.identifier]=allocator.rbp_offset
+
+    def Optimize(self,allocator:Allocator,block:list[str]):
+        isalloca={}
+        loaded={}
+        stored={}
+        storeName={}
+        self.ops=[]
+        bname2id={}
+        bcnt=0
+        #alloca optimization
+        for i in range(len(block)):
+            op=list(filter(lambda x: x!='', block[i].replace(',',' ').replace("="," = ").replace(" x ","x").split(' ')))#replace(" x ","x") is for handling array types
+            if len(op)==0:
+                continue
+            self.ops.append(op)
+            if op[0].startswith("%"):
+                if op[2]=='alloca':
+                    if op[3]=='%Internal.Unit':
+                        self.ops.pop()#no need to alloca a unit type
+                    elif util.RegStorable(op[3]):
+                        isalloca[op[0]]=1
+                elif op[2]=='load':
+                    if op[3]=='%Internal.Unit':
+                        self.ops.pop()
+                    else:
+                        base=op[5]
+                        loaded[base]=1
+            elif op[0]=='store':
+                base=op[4]
+                if op[1]=='%Internal.Unit':
+                    self.ops.pop()
+                elif not stored.get(base):
+                    stored[base]=1
+                else:
+                    stored[base]+=1
+            elif op[0].endswith(":"):
+                bname2id[op[0][:-1]]=bcnt
+                bcnt+=1
+
+        newops=[]
+        for op in self.ops:
+            newops.append(op)
+            if op[0].startswith("%"):
+                if op[2]=='alloca' and ((isalloca.get(op[0]) and stored.get(op[0])==1) or not loaded.get(op[0])):#not loaded or stored only once
+                    newops.pop()
+                elif op[2]=='load':
+                    base=op[5]
+                    if isalloca.get(base) and stored.get(base)==1:
+                        newops[-1]=[op[0],'=','add','i32',storeName[base],'0']
+            elif op[0]=='store':
+                base=op[4]
+                if not loaded.get(base):
+                    newops.pop()
+                elif isalloca.get(base) and stored.get(base)==1:#alloca used only once, replace
+                    storeName[base]=op[2]
+                    newops.pop()
+        self.ops=newops
+
+        #calculate use,def
+        useI=[]
+        defI=[]
+        useB=[set() for _ in range(bcnt)]
+        defB=[set() for _ in range(bcnt)]
+        phiUse=[set() for _ in range(bcnt)]
+        sucB=[set() for _ in range(bcnt)]
+        segB=[() for _ in range(bcnt)]
+        icnt=0
+        bcnt=0
+        l=0
+        for i in range(len(self.ops)):
+            op=self.ops[i]
+            if op[0].startswith("%") or op[0] in ['store','call','ret']: #useful instruction
+                icnt+=1
+                defI.append(set())
+                useI.append(set())
+                if op[0].startswith("%"):
+                    self.varId[op[0]]=self.varCnt
+                    type=op[3]
+                    if op[2]=='icmp':
+                        type=op[4]
+                    elif op[2]=='getelementptr':
+                        type='ptr'
+                    elif op[2]=='extractvalue' or op[2]=='zext':#only Vec uses extractvalue!
+                        type='i32'
+                    elif op[2]=='freeze':
+                        type='%Internal.Unit'
+
+                    self.varStorable.append(util.RegStorable(type))
+                    self.varName.append(op[0])
+                    self.varCnt+=1
+
+                    defI[-1].add(self.varId[op[0]])
+                    defB[bcnt-1]=defB[bcnt-1].union({self.varId[op[0]]})
+                    if op[2]=='phi':#phi is special
+                        for j in range(3,len(op)):
+                            if util.IsVar(op[j]):
+                                phiUse[bcnt-1].add(self.varId[op[j]])
+                        continue
+
+                for j in range(1,len(op)):
+                    if util.IsVar(op[j]):
+                        useI[-1].add(self.varId[op[j]])
+                useB[bcnt-1]=useB[bcnt-1].union(useI[-1].difference(defB[-1]))
+
+            elif op[0].endswith(":"):#block start 
+                if bcnt!=0:
+                    segB[bcnt-1]=(l,icnt)
+                l=icnt+1
+                bcnt+=1
+            elif op[0]=='br':
+                for j in range(len(op)):
+                    if op[j]=='label':
+                        sucB[bcnt-1].add(bname2id[op[j+1][1:]])
+        segB[bcnt-1]=(l,icnt-1)
+
+        #calculate inB,outB
+        inB=[set() for _ in range(bcnt)]
+        outB=[set() for _ in range(bcnt)]
+        while True:
+            flag=0
+            for i in range(bcnt):
+                newoutB=phiUse[i]
+                for each in sucB[i]:
+                    newoutB=newoutB.union(inB[each])
+                newinB=useB[i].union(newoutB.difference(defB[i]))
+                if inB[i]!=newinB:
+                    inB[i]=newinB
+                    flag=1
+                if outB[i]!=newoutB:
+                    outB[i]=newoutB
+                    flag=1
+            if flag==0:
+                break
+        liveBefore=[set() for _ in range(icnt)]
+        liveAfter=[set() for _ in range(icnt)]
+        for i in range(bcnt):
+            l,r=segB[i]
+            for j in range(r,l-1,-1):#reverse scanning to calculate liveBefore[I] and liveAfter[I]
+                liveAfter[j]=outB[i] if j==r else liveBefore[j+1]
+                liveBefore[j]=useI[j].union(liveAfter[j].difference(defI[j]))
+        #calculate start,end by scanning liveBefore[j] U defI[j]
+        self.start=[-1 for _ in range(self.varCnt)]
+        self.end=[-1 for _ in range(self.varCnt)]
+        for i in range(icnt):
+            for each in liveBefore[i].union(defI[i]):
+                if self.start[each]==-1:
+                    self.start[each]=i
+                self.end[each]=i
+
+        #eliminate all end==start+1 vars(vars not used after definition)
+        #allocate regs
+        allSeg=[]
+        for i in range(self.paramNum,self.varCnt):
+            if self.varStorable[i] and self.start[i]!=self.end[i]:
+                allSeg.append(VarSegment(i,self.start[i],self.end[i]))
+        allSeg.sort()
+        active=set()#each element if of form (r,seg_index)
+        free_regs=[0]*util.regNum
+        for i in range(len(allSeg)):
+            seg=allSeg[i]
+            if len(active)>0:
+                x=min(active)
+                if x[0]<seg.l:
+                    seg.reg=allSeg[x[1]].reg
+                    active.discard(x)
+            if seg.reg==-1:
+                if 0 in free_regs:
+                    idx=free_regs.index(0)
+                    free_regs[idx]=1
+                    seg.reg=idx
+                elif len(active)>0:
+                    y=max(active)
+                    if y[0]>seg.r:
+                        seg.reg=allSeg[y[1]].reg
+                        allSeg[y[1]].reg=-1
+                        active.discard(y)
+            if seg.reg!=-1:
+                active.add((seg.r,i))
+
+        for seg in allSeg:
+            if seg.reg!=-1:
+                id=util.regMap[util.useregs[seg.reg]]
+                allocator.varpos[self.varName[seg.id]]=Position(reg=True,id=id)
+                allocator.segOfUse[id].add((seg.l,seg.r))
+        for i in range(self.paramNum):#function parameters
+            pos=allocator.varpos.get(f"%param{i+1}")
+            if pos and pos.reg:
+                allocator.segOfUse[pos.id].add((self.start[i],self.end[i]))
+                            
+
+
+
+                    
 
     #add,sub,mul,sdiv(udiv),srem(urem),and,or,xor,shl,lshr,ashr,icmp,alloca,load,store,getelementptr,extractvalue,zext,br,call,ret,unreachable,freeze,phi
     def Parse(self,function:FunctionDescriptions):
         identifier=function.identifier
         allocator=self.functionAllocators[identifier]
-        lastUse={}#varName->last_used_time
-        for i in range(len(function.block)):
-            op=list(filter(lambda x: x!='', function.block[i].replace(',',' ').replace("="," = ").replace(" x ","x").split(' ')))#replace(" x ","x") is for handling array types
-            if len(op)==0:
-                continue
-            for each in op:
-                if each.startswith("%param") or each.startswith("%temp") or each.startswith("%prm") or each.startswith("%var"):
-                    lastUse[each]=i
-            
-        for i in range(len(function.block)):
-            op=list(filter(lambda x: x!='', function.block[i].replace(',',' ').replace("="," = ").replace(" x ","x").split(' ')))#replace(" x ","x") is for handling array types
-            if len(op)==0:
-                continue
-            allocator.check_free()
+        self.Optimize(allocator,function.block)
+        icnt=0
+        for i in range(len(self.ops)):
+            op=self.ops[i]
+            allocator.check_free() 
+            if op[0].startswith("%") or op[0] in ['store','call','ret']:
+                icnt+=1
             if op[0].startswith("%"):
-                if i>=lastUse[op[0]]:#not used after this op
+                id=self.varId[op[0]]
+                if self.end[id]==self.start[id]:#not used after this op
                     continue
                 opcode=op[2]
                 rd=op[0]
@@ -495,7 +685,7 @@ class Generator:
                         size=util.GetIRAllocSize(op[i])
                         name=op[i+1]
                         paramList.append((size,name))
-                    self.Call(function,funcName,paramList,retval,retsize)#Call Function
+                    self.Call(icnt-1,function,funcName,paramList,retval,retsize)#Call Function
 
                 
             elif op[0]=='br':#jmp
@@ -534,7 +724,7 @@ class Generator:
                     size=util.GetIRAllocSize(op[i])
                     name=op[i+1]
                     paramList.append((size,name))
-                self.Call(function,funcName,paramList)
+                self.Call(icnt-1,function,funcName,paramList)
 
             elif op[0]=='ret':
                 retsize=util.GetIRAllocSize(op[1])
@@ -571,7 +761,7 @@ class Generator:
                 offset=-(offset%4096)
             prev_ops.append(Op(Opcode.ADDI,rd,rd,offset))
             prev_ops.append(Op(Opcode.ADD,sp,sp,rd))
-        self.ops=prev_ops+self.ops
+        self.asm=prev_ops+self.asm
 
         #return
         self.Emit(Opcode.BLOCK,0,0,0,f"{identifier}.return")
@@ -661,9 +851,9 @@ class Generator:
         for function in self.functions:
             if function.identifier in self.reservedFunctionName:
                 continue
-            self.ops=[]
+            self.asm=[]
             self.Parse(function)
-            self.gen.append(Function(identifier=function.identifier,ops=self.ops))
+            self.gen.append(Function(identifier=function.identifier,ops=self.asm))
         memcpy='''internal.memcpy:\n    lw a1, 0(t3)\n    sw a1, 0(t4)\n    addi t3, t3, 4\n    addi t4, t4, 4\n    addi t5, t5, -4\n    beq t5, x0, internal.memcpy.ret\n    jal x0, internal.memcpy\ninternal.memcpy.ret:\n    jalr x0, 0(t6)\n'''
         #t3 for src, t4 for dest, t5 for size, t6 for ret_addr
 

@@ -112,4 +112,10 @@ class Util:
             return f"[{length} x {self.GetAllocType(innerType)}]"
         else:#struct
             return "%"+type
+
+    def RegStorable(self,type:str)->bool:
+        return self.GetIRAllocSize(type)<=4
+
+    def IsVar(self,name:str)->bool:
+        return name.startswith("%temp") or name.startswith("%var") or name.startswith("%param") or name.startswith("%prm")
 util=Util()
