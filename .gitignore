@@ -26,3 +26,4 @@ virtual.sh
 baseline.md
 notes.md
 .venv/
+.rx-oj-deps/
