@@ -77,7 +77,7 @@ IR 与 codegen 使用相同的测试点。IR 调用你的 `IR` 命令，由运�
 
 测试用例位于 `tests/` 目录下，并按子目录组织。建议遵循 "命名空间:测试集:测试用例"（namespace:test-suite:testcase）的命名规范。例如，`official:semantic:arrays` 表示 `official` 命名空间下 `semantic` 测试集中的 `arrays` 测试用例。
 
-每个测试用例可以包含一个或多个源文件、可选的输入和输出文件，以及一个必需的 `manifest.json` 清单文件（用于定义该测试用例的格式）。详情请参阅[官方 Schema](tests/official/manifest.schema.json)。清单中的 `stage` 参数决定了该测试用例的运行方式：`semantic` 调用 `SEMANTIC`，每个 `codegen` 条目会生成运行 `IR` → Clang → `RUN` 与 `CODEGEN` → `RUN`；`optimization` 调用 `CODEGEN` 后调用 `RUN`。
+每个测试用例可以包含一个或多个源文件、可选的输入和输出文件，以及一个必需的 `manifest.json` 清单文件（用于定义该测试用例的格式）。详情请参阅[官方 Schema](tests/manifest.schema.json)。清单中的 `stage` 参数决定了该测试用例的运行方式：`semantic` 调用 `SEMANTIC`，每个 `codegen` 条目会生成运行 `IR` → Clang → `RUN` 与 `CODEGEN` → `RUN`；`optimization` 调用 `CODEGEN` 后调用 `RUN`。
 
 鼓励在 `tests/custom` 目录下添加你自己的测试用例，测试运行器会自动发现并加载它们。
 

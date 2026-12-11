@@ -77,7 +77,7 @@ IR and codegen use the same testcases. IR uses your `IR` command, then the runne
 
 Tests reside in `tests/`, and are organized into subdirectories. We recommend you follow the "namespace:test-suite:testcase" pattern. For instance, `official:semantic:arrays` is the `arrays` testcase in the `semantic` test suite of the `official` namespace.
 
-Each testcase can have one or more source files, optional input and output files and a compulsory `manifest.json` file which defines the format of the testcase. See [the official schema](tests/official/manifest.schema.json) for details. The manifest's `stage` argument determines how the testcase runs: `semantic` uses `SEMANTIC`; each `codegen` entry runs both `IR` → Clang → `RUN` and `CODEGEN` → `RUN`; `optimization` uses `CODEGEN` followed by `RUN`.
+Each testcase can have one or more source files, optional input and output files and a compulsory `manifest.json` file which defines the format of the testcase. See [the official schema](tests/manifest.schema.json) for details. The manifest's `stage` argument determines how the testcase runs: `semantic` uses `SEMANTIC`; each `codegen` entry runs both `IR` → Clang → `RUN` and `CODEGEN` → `RUN`; `optimization` uses `CODEGEN` followed by `RUN`.
 
 You are encouraged to add your own testcases under `tests/custom`. The runner will find them automatically.
 
