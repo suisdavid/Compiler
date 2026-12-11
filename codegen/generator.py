@@ -182,11 +182,11 @@ class Generator:
         ra=util.regMap['ra']
         a0=util.regMap['a0']
         for i in range(32):
-            while len(caller_allocator.segOfUse[i])>0 and min(caller_allocator.segOfUse[i])[1]<=instructionId:
+            while len(caller_allocator.segOfUse[i])>0 and min(caller_allocator.segOfUse[i])[1]<instructionId:
                 caller_allocator.segOfUse[i].discard(min(caller_allocator.segOfUse[i]))
             if len(caller_allocator.segOfUse[i])>0:
                 x=min(caller_allocator.segOfUse[i])
-                if x[0]<instructionId and x[1]>instructionId:
+                if x[0]<=instructionId and x[1]>=instructionId:
                     conflict.append(i)
                     self.Emit(Opcode.SW,i,sp,len(conflict)*(-4))
         offset=len(conflict)*4+self.callOffset[callee]
@@ -583,7 +583,7 @@ class Generator:
 
 
                 elif opcode=='zext':#extend i1 to i32, nothing change
-                    allocator.varpos[rd]=allocator.allocate(op[4])
+                    self.Mov(allocator.allocate(rd),allocator.allocate(op[4]))
 
                 elif opcode=='freeze': #create a (), make it 0
                     allocator.addUnit(rd)
