@@ -25,3 +25,4 @@ run.sh
 virtual.sh
 baseline.md
 notes.md
+.venv/
