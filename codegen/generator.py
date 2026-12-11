@@ -7,12 +7,11 @@ from utils.util import util
 #next update: free variables when they're no longer used
 class Generator:
     class Allocator: #for register allocating
-        def __init__(self,phiMap:dict[str,str]):
+        def __init__(self):
             self.segOfUse=[set() for _ in range(32)]
             self.stk_offset=0
             self.rbp_offset=8#for rbp_addr and ret_addr
             self.varpos={}#varName to position(Position)
-            self.phiMap=phiMap
 
         def addUnit(self,varName:str):
             self.varpos[varName]=Position(reg=False,id=0,const=True)
@@ -27,8 +26,6 @@ class Generator:
                     return Position(reg=False,id=0,const=True)
                 else:
                     return Position(reg=False,id=int(varName),const=True)
-            while self.phiMap.get(varName):
-                varName=self.phiMap[varName]
 
             pos=self.varpos.get(varName)
             if pos:
@@ -253,17 +250,11 @@ class Generator:
     def Register(self,function:FunctionDescriptions):
         #allocate params
         freeParamRegs=[0]*util.paramNum
-        self.varId={}
-        self.varStorable=[]
-        self.varName=[]
-        allocator=self.Allocator(function.phiMap)
+        allocator=self.Allocator()
         if function.ret_size>4:
             allocator.allocate(f"%param0",function.ret_size,True)#retval
         for i in range(function.param_num):
             size=util.GetIRAllocSize(function.param_types[i])
-            self.varId[f"%param{i+1}"]=i
-            self.varStorable.append(size<=4)
-            self.varName.append(f"%param{i+1}")
             if size<=4 and 0 in freeParamRegs:
                 idx=freeParamRegs.index(0)
                 allocator.varpos[f"%param{i+1}"]=Position(reg=True,id=util.paramStart+idx)
@@ -271,7 +262,6 @@ class Generator:
             else:
                 allocator.allocate(f"%param{i+1}",size,True)
                                   
-        self.varCnt=self.paramNum=function.param_num
         self.functionAllocators[function.identifier]=allocator
         self.callOffset[function.identifier]=allocator.rbp_offset
 
@@ -283,7 +273,7 @@ class Generator:
         self.ops=[]
         bname2id={}
         bcnt=0
-        #alloca optimization
+        #alloca optimization(need further polishing)
         for i in range(len(block)):
             op=list(filter(lambda x: x!='', block[i].replace(',',' ').replace("="," = ").replace(" x ","x").split(' ')))#replace(" x ","x") is for handling array types
             if len(op)==0:
@@ -291,21 +281,14 @@ class Generator:
             self.ops.append(op)
             if op[0].startswith("%"):
                 if op[2]=='alloca':
-                    if op[3]=='%Internal.Unit':
-                        self.ops.pop()#no need to alloca a unit type
-                    elif util.RegStorable(op[3]):
+                    if util.RegStorable(op[3]):
                         isalloca[op[0]]=1
                 elif op[2]=='load':
-                    if op[3]=='%Internal.Unit':
-                        self.ops.pop()
-                    else:
-                        base=op[5]
-                        loaded[base]=1
+                    base=op[5]
+                    loaded[base]=1
             elif op[0]=='store':
                 base=op[4]
-                if op[1]=='%Internal.Unit':
-                    self.ops.pop()
-                elif not stored.get(base):
+                if not stored.get(base):
                     stored[base]=1
                 else:
                     stored[base]+=1
@@ -313,31 +296,30 @@ class Generator:
                 bname2id[op[0][:-1]]=bcnt
                 bcnt+=1
 
-        newops=[]
-        for op in self.ops:
-            newops.append(op)
-            if op[0].startswith("%"):
-                if op[2]=='alloca' and ((isalloca.get(op[0]) and stored.get(op[0])==1) or not loaded.get(op[0])):#not loaded or stored only once
-                    newops.pop()
-                elif op[2]=='load':
-                    base=op[5]
-                    if isalloca.get(base) and stored.get(base)==1:
-                        newops[-1]=[op[0],'=','add','i32',storeName[base],'0']
-            elif op[0]=='store':
-                base=op[4]
-                if not loaded.get(base):
-                    newops.pop()
-                elif isalloca.get(base) and stored.get(base)==1:#alloca used only once, replace
-                    storeName[base]=op[2]
-                    newops.pop()
-        self.ops=newops
+        #newops=[]
+        #for op in self.ops:
+            #newops.append(op)
+            #if op[0].startswith("%"):
+                #if op[2]=='alloca' and ((isalloca.get(op[0]) and stored.get(op[0])==1) or not loaded.get(op[0])):#not loaded or stored only once
+                   # newops.pop()
+                #elif op[2]=='load':
+                    #base=op[5]
+                    #if isalloca.get(base) and stored.get(base)==1:
+                       # newops[-1]=[op[0],'=','add','i32',storeName[base],'0']
+           # elif op[0]=='store':
+               # base=op[4]
+               # if not loaded.get(base):
+                  #  newops.pop()
+                #elif isalloca.get(base) and stored.get(base)==1:#alloca used only once, replace
+             #       storeName[base]=op[2]
+                  #  newops.pop()
+        #self.ops=newops
 
         #calculate use,def
         useI=[]
         defI=[]
         useB=[set() for _ in range(bcnt)]
         defB=[set() for _ in range(bcnt)]
-        phiUse=[set() for _ in range(bcnt)]
         sucB=[set() for _ in range(bcnt)]
         segB=[() for _ in range(bcnt)]
         icnt=0
@@ -345,7 +327,7 @@ class Generator:
         l=0
         for i in range(len(self.ops)):
             op=self.ops[i]
-            if op[0].startswith("%") or op[0] in ['store','call','ret']: #useful instruction
+            if op[0].startswith("%") or op[0] in ['store','call','ret','br']: #useful instruction
                 icnt+=1
                 defI.append(set())
                 useI.append(set())
@@ -367,26 +349,22 @@ class Generator:
 
                     defI[-1].add(self.varId[op[0]])
                     defB[bcnt-1]=defB[bcnt-1].union({self.varId[op[0]]})
-                    if op[2]=='phi':#phi is special
-                        for j in range(3,len(op)):
-                            if util.IsVar(op[j]):
-                                phiUse[bcnt-1].add(self.varId[op[j]])
-                        continue
-
+                    
+                elif op[0]=='br':
+                    for j in range(len(op)):
+                        if op[j]=='label':
+                            sucB[bcnt-1].add(bname2id[op[j+1][1:]])
                 for j in range(1,len(op)):
                     if util.IsVar(op[j]):
                         useI[-1].add(self.varId[op[j]])
-                useB[bcnt-1]=useB[bcnt-1].union(useI[-1].difference(defB[-1]))
+                useB[bcnt-1]=useB[bcnt-1].union(useI[-1].difference(defB[bcnt-1]))
 
             elif op[0].endswith(":"):#block start 
                 if bcnt!=0:
-                    segB[bcnt-1]=(l,icnt)
-                l=icnt+1
+                    segB[bcnt-1]=(l,icnt-1)
+                l=icnt
                 bcnt+=1
-            elif op[0]=='br':
-                for j in range(len(op)):
-                    if op[j]=='label':
-                        sucB[bcnt-1].add(bname2id[op[j+1][1:]])
+
         segB[bcnt-1]=(l,icnt-1)
 
         #calculate inB,outB
@@ -395,7 +373,7 @@ class Generator:
         while True:
             flag=0
             for i in range(bcnt):
-                newoutB=phiUse[i]
+                newoutB=set()
                 for each in sucB[i]:
                     newoutB=newoutB.union(inB[each])
                 newinB=useB[i].union(newoutB.difference(defB[i]))
@@ -477,7 +455,7 @@ class Generator:
         for i in range(len(self.ops)):
             op=self.ops[i]
             allocator.check_free() 
-            if op[0].startswith("%") or op[0] in ['store','call','ret']:
+            if op[0].startswith("%") or op[0] in ['store','call','ret','br']:
                 icnt+=1
             if op[0].startswith("%"):
                 id=self.varId[op[0]]
@@ -490,7 +468,7 @@ class Generator:
                     r1=allocator.allocate(op[4])
                     r2=allocator.allocate(op[5])
                 
-                    if r1.const and r2.const and not function.phiMap.get(rd):#constant folding
+                    if r1.const and r2.const:#constant folding
                         if opcode=='add':
                             allocator.varpos[rd]=Position(reg=False,id=util.s32(r1.id+r2.id),const=True)
                         elif opcode=='and':
@@ -610,7 +588,7 @@ class Generator:
                 elif opcode=='freeze': #create a (), make it 0
                     allocator.addUnit(rd)
 
-                elif opcode=='phi':#use phiMap
+                elif opcode=='phi':#no phi!
                    continue
 
                 elif opcode=='getelementptr':
@@ -851,6 +829,15 @@ class Generator:
         for function in self.functions:
             if function.identifier in self.reservedFunctionName:
                 continue
+            self.varId={}
+            self.varStorable=[]
+            self.varName=[]
+            for i in range(function.param_num):
+                size=util.GetIRAllocSize(function.param_types[i])
+                self.varId[f"%param{i+1}"]=i
+                self.varStorable.append(size<=4)
+                self.varName.append(f"%param{i+1}")
+            self.varCnt=self.paramNum=function.param_num
             self.asm=[]
             self.Parse(function)
             self.gen.append(Function(identifier=function.identifier,ops=self.asm))

@@ -52,9 +52,7 @@ class FunctionDescriptions:
     param_num: int
     ret_size: int
     block: list[str]#split by '\n'
-    phiMap: dict[str,str]=field(default_factory=dict)
     
-
 @dataclass
 class Position:
     reg: bool #whether stored in register

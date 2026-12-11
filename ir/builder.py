@@ -28,26 +28,7 @@ class Builder:
         self.blockctr=0
         self.block=""
         self.retval=[]# return a list of FunctionDescriptions
-        self.phiMap={}#str->str
-
-    def prune(self,s:str)->str:
-        lines=s.split('\n')
-        t=''
-        flag=0
-        for i in range(len(lines)):
-            lines[i]=lines[i].strip()
-            if lines[i].endswith(":"):
-                t+=(f'    br label %{lines[i][:-1]}\n' if (not flag and not lines[i].startswith('entry') and not lines[i-1].startswith('br') and not lines[i-1]=='unreachable') else '')+lines[i]+'\n'
-                flag=0
-            elif lines[i].startswith("define") or lines[i].startswith("{") or lines[i].startswith("}"):
-                t+=lines[i]+'\n'
-            else:
-                if flag==0:
-                    t+='    '+lines[i]+'\n'
-                if lines[i].startswith('ret'):
-                    flag=1
-        return t
-    
+        
     def GenTempName(self)->str:#generate a temporary variable
         self.tempctr+=1
         return f"%temp{self.tempctr}"
@@ -65,20 +46,6 @@ class Builder:
         self.block+=f"    {res} = freeze %Internal.Unit zeroinitializer\n"
         return IRType(type="()",identifier=res)
 
-    def PhiTrans(self,type:IRType)->IRType:#used specially for phiMap when type0 and type1 are pointers/constants
-        if type.type.startswith("&") or type.type.startswith("Box<"):
-            temp=self.GenTempName()
-            self.block+=f'    {temp} = getelementptr i32, ptr {type.identifier}, i32 0\n'
-            return IRType(type=type.type,identifier=temp,left=type.left)
-        elif type.type!='^' and not type.identifier.startswith("%"):#immediate, used for phiMap
-            newvar=self.GenTempName()
-            if type.type=='bool':
-                self.block+=f'  {newvar} = add i1 {type.identifier}, 0\n'
-            else:
-                self.block+=f'  {newvar} = add i32 {type.identifier}, 0\n'
-            return IRType(type=type.type,identifier=newvar,left=type.left)
-        else:
-            return type
 
     def Dereference(self,type:IRType,cnt=1)->tuple[str,str]:#return s,tempname
         s=""
@@ -938,16 +905,21 @@ class Builder:
                 then_block=self.GenBlockName()
                 else_block=self.GenBlockName()
                 after_block=self.GenBlockName()
+
                 temp=self.GenTempName()
-                self.block+=f'  br i1 {type.identifier}, label %{then_block}, label %{else_block}\n{then_block}:\n'
+                temp_id=util.GenTempName()
+
+                self.block+=f'#{temp_id}\n    br i1 {type.identifier}, label %{then_block}, label %{else_block}\n{then_block}:\n'
                 type0,new_then_block=self.ParseExpression(scope,expression.thenExpressions[0],then_block,break_name=break_name,continue_name=continue_name)
                 if expression.retType!='^':
                     self.AutoDereference(type0,util.GetIRType(expression.retType))
-                self.block+=f'  br label %{after_block}\n{else_block}:\n'
+                temp_id0=util.GenTempName()
+                self.block+=f'#{temp_id0}\n    br label %{after_block}\n{else_block}:\n'
                 type1,new_else_block=self.ParseExpression(scope,expression.thenExpressions[1],else_block,break_name=break_name,continue_name=continue_name)
                 if expression.retType!='^':
                     self.AutoDereference(type1,util.GetIRType(expression.retType))
-                self.block+=f'{after_block}:\n'
+                temp_id1=util.GenTempName()
+                self.block+=f'#{temp_id1}\n{after_block}:\n'
                 if type0.type=='^' and type1.type=='^':
                     return IRType(type='^',identifier=None),after_block
                 elif type0.type=='^':
@@ -958,9 +930,10 @@ class Builder:
                     ret_val=self.GenTempName()
                     left=self.GenTempName()
                     unionType=util.GetAllocType(expression.retType)
-                    self.block+=f'  {ret_val} = phi {unionType} [ {type0.identifier}, %{new_then_block} ], [ {type1.identifier}, %{new_else_block} ]\n    {left} = alloca {unionType}\n    store {unionType} {ret_val}, ptr {left}\n'
-                    self.phiMap[type0.identifier]=ret_val
-                    self.phiMap[type1.identifier]=ret_val
+                    util.RegisterTempMap(temp_id,f"{left} = alloca {unionType}")
+                    util.RegisterTempMap(temp_id0,f"store {unionType} {type0.identifier}, ptr {left}")
+                    util.RegisterTempMap(temp_id1,f"store {unionType} {type1.identifier}, ptr {left}")
+                    self.block+=f'  {ret_val} = load {unionType}, ptr {left}\n'
                     return IRType(type=util.GetIRType(expression.retType),identifier=ret_val,left=left),after_block
             else:
                 then_block=self.GenBlockName()
@@ -979,7 +952,7 @@ class Builder:
             if expression.has_never:
                 return IRType(type='^',identifier=None),block_name
             else:
-                return self.PhiTrans(type),block_name
+                return type,block_name
 
 
         elif isinstance(expression,ast_nodes.NormalArrayExpresssion):
@@ -1203,7 +1176,6 @@ class Builder:
                 continue
             self.tempctr=self.varctr=self.blockctr=0
             self.block="" 
-            self.phiMap={}
             func=self.FunctionDefinitions[newFuncName]
             type=self.ParseExpression(func.scope,func.body,"entry")[0]
             if type.type!='^':
@@ -1212,7 +1184,6 @@ class Builder:
                 self.block+=f'    unreachable\n'
             func.block+=self.block
             func.block=util.prune(func.block)
-            func.phiMap=self.phiMap
 
         #define main
         self.FunctionDefinitions['main']=IRFunction(identifier='main',retType='i32',param_names=[],param_types=[],block='    call %Internal.Unit @rx_source_main( )\n    ret i32 0\n',scope=None,body=None)
@@ -1233,7 +1204,7 @@ class Builder:
                 f.write("{\n")
                 f.write(func.block)
                 f.write("}\n\n")
-                self.retval.append(FunctionDescriptions(identifier=func.identifier,param_types=list(map(util.GetAllocType,func.param_types)),param_num=len(func.param_types),ret_size=util.GetAllocSize(func.retType),block=list(map(lambda s:s.strip(),func.block.split('\n'))),phiMap=func.phiMap))
+                self.retval.append(FunctionDescriptions(identifier=func.identifier,param_types=list(map(util.GetAllocType,func.param_types)),param_num=len(func.param_types),ret_size=util.GetAllocSize(func.retType),block=list(map(lambda s:s.strip(),func.block.split('\n')))))
             return self.retval
 
 

@@ -13,6 +13,16 @@ class Util:
         self.memcpy_reserved='a1'
         self.tempregs=['t3','t4','t5','t6']
         self.regMap={"zero":0,"ra":1,"sp":2,"gp":3,"tp":4,"t0":5,"t1":6,"t2":7,"s0":8,"s1":9,"a0":10,"a1":11,"a2":12,"a3":13,"a4":14,"a5":15,"a6":16,"a7":17,"s2":18,"s3":19,"s4":20,"s5":21,"s6":22,"s7":23,"s8":24,"s9":25,"s10":26,"s11":27,"t3":28,"t4":29,"t5":30,"t6":31}
+        self.tempid=0
+        self.tempmap={}
+
+    def GenTempName(self)->int:#generate a temporary id as placeholder
+        self.tempid+=1
+        return self.tempid
+    
+    def RegisterTempMap(self,temp_id:int,op:str):
+        self.tempmap[temp_id]=op
+        
         
     def u32(self,x:int)->int:
         return x%(1<<32)
@@ -33,22 +43,28 @@ class Util:
         return '    '+s.strip()+'\n'
     
     def prune(self,s:str)->str:
-            lines=s.split('\n')
-            t=''
-            flag=0
-            for i in range(len(lines)):
-                lines[i]=lines[i].strip()
-                if lines[i].endswith(":"):
-                    t+=(f'    br label %{lines[i][:-1]}\n' if (not flag and not lines[i].startswith('entry') and not lines[i-1].startswith('br') and not lines[i-1]=='unreachable') else '')+lines[i]+'\n'
-                    flag=0
-                elif lines[i].startswith("define") or lines[i].startswith("{") or lines[i].startswith("}"):
-                    t+=lines[i]+'\n'
-                else:
-                    if flag==0:
-                        t+='    '+lines[i]+'\n'
-                    if lines[i].startswith('ret'):
-                        flag=1
-            return t
+        lines=s.split('\n')
+        t=''
+        flag=0
+        for i in range(len(lines)):
+            lines[i]=lines[i].strip()
+            if lines[i].startswith("#"):#use tempMap:
+                temp_id=int(lines[i][1:])
+                replacement=self.tempmap.get(temp_id)
+                if replacement:
+                    t+='    '+replacement+'\n'
+
+            elif lines[i].endswith(":"):
+                t+=(f'    br label %{lines[i][:-1]}\n' if (not flag and not lines[i].startswith('entry') and not lines[i-1].startswith('br') and not lines[i-1]=='unreachable') else '')+lines[i]+'\n'
+                flag=0
+            elif lines[i].startswith("define") or lines[i].startswith("{") or lines[i].startswith("}"):
+                t+=lines[i]+'\n'
+            else:
+                if flag==0:
+                    t+='    '+lines[i]+'\n'
+                if lines[i].startswith('ret'):
+                    flag=1
+        return t
 
     def GetIRType(self,type:str)->str:#replace all &mut with &
         return type.replace('&mut','&')

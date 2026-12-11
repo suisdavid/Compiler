@@ -42,5 +42,3 @@ class IRFunction:
     block:str
     scope: IRScope
     body: ast_nodes.BlockExpression
-    phiMap: dict[str,str]=field(default_factory=dict)
-
