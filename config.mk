@@ -1,4 +1,4 @@
-PYTHON := $(CURDIR)/../../.venv-1/bin/python
+PYTHON := $(CURDIR)/.venv/bin/python
 # 测试开始前，将公共运行时编译为汇编。
 BUILD = cp "$(CURDIR)/runtime.s" {runtime}
 
