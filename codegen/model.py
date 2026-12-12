@@ -11,6 +11,26 @@ class VarSegment:
     def __lt__(self,other):
         return self.l<other.l
 
+class BlockOp:
+    def __init__(self,id:int,op:list[str]):
+        self.id=id
+        self.op=op
+
+    def __lt__(self,other):
+        return self.id<other.id
+    
+@dataclass
+class Memory:
+    overdefined: bool=True
+    value: int=0
+    dead: bool=False#dead if used in ops besides store,load.
+    def union(self,other:Memory):
+        if self.dead or other.dead:
+            self.dead=True
+        elif (self.overdefined or other.overdefined) or (self.value!=other.value):
+            self.overdefined=True
+       
+
 class Opcode(Enum):
     ADD = 1
     SUB = 2 

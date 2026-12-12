@@ -729,12 +729,14 @@ class Builder:
                     self.AutoDereference(type0)
                     res=self.GenTempName()
                     if type0.type.startswith("Vec<"):
-                        temp=self.GenTempName()
+                        base_addr=self.GenTempName()
+                        base=self.GenTempName()
                         ptr=self.GenTempName()
                         innerType=type0.type[4:-1]
                         alloc_type=util.GetAllocType(innerType)
-                        self.block+=f'''    {temp} = extractvalue %Vec {type0.identifier}, 2
-                            {ptr} = getelementptr {alloc_type}, ptr {temp}, i32 {idx.identifier}
+                        self.block+=f'''    {base_addr} = getelementptr %Vec, ptr {type0.left}, i32 0, i32 2
+                            {base} = load ptr, ptr {base_addr}
+                            {ptr} = getelementptr {alloc_type}, ptr {base}, i32 {idx.identifier}
                             {res} = load {alloc_type}, ptr {ptr}\n'''
                         type0 = IRType(type=innerType,identifier=res,left=ptr)
                     else:

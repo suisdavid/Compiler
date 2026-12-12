@@ -269,32 +269,209 @@ class Generator:
         isalloca={}
         loaded={}
         stored={}
-        storeName={}
-        self.ops=[]
+        alloca_used_in_other_ops={}
         bname2id={}
         bcnt=0
+        icnt=0
+        l=0
+        block_op=[]
+        self.ops=[]
         #alloca optimization(need further polishing)
         for i in range(len(block)):
             op=list(filter(lambda x: x!='', block[i].replace(',',' ').replace("="," = ").replace(" x ","x").split(' ')))#replace(" x ","x") is for handling array types
             if len(op)==0:
                 continue
             self.ops.append(op)
-            if op[0].startswith("%"):
-                if op[2]=='alloca':
-                    if util.RegStorable(op[3]):
-                        isalloca[op[0]]=1
-                elif op[2]=='load':
-                    base=op[5]
-                    loaded[base]=1
-            elif op[0]=='store':
-                base=op[4]
-                if not stored.get(base):
-                    stored[base]=1
-                else:
-                    stored[base]+=1
+            if op[0].startswith("%") or op[0] in ['store','call','ret','br']: #useful instruction
+                if op[0].startswith("%"):
+                    if op[2]=='alloca':
+                        if util.RegStorable(op[3]):
+                            isalloca[op[0]]=1
+                    elif op[2]=='load':
+                        base=op[5]
+                        loaded[base]=1
+                elif op[0]=='store':
+                    base=op[4]
+                    if not stored.get(base):
+                        stored[base]=1
+                    else:
+                        stored[base]+=1
             elif op[0].endswith(":"):
+                block_op.append(set())
                 bname2id[op[0][:-1]]=bcnt
                 bcnt+=1
+            block_op[-1].add(BlockOp(i,op.copy()))
+            for each in op:
+                if util.IsVar(each) and isalloca.get(each):
+                    if not ((op[0].startswith("%") and op[0]!=each and op[2]=='load') or (op[0]=='store' and op[2]!=each) or (op[0]==each and op[2]=='alloca')):
+                        alloca_used_in_other_ops[each]=1
+        
+        #calculate block pred and succ
+        sucB=[set() for _ in range(bcnt)]
+        predB=[set() for _ in range(bcnt)]
+        bcnt=0
+        for op in self.ops:
+            if op[0].endswith(":"):
+                bcnt+=1
+            elif op[0]=='br':
+                for j in range(len(op)):
+                    if op[j]=='label':
+                        bid=bname2id[op[j+1][1:]]
+                        sucB[bcnt-1].add(bid)
+                        predB[bid].add(bcnt-1)
+
+        ssa_is_const={}#map the ssa name to const value(i32/i1)
+        memory=[{} for _ in range(bcnt)]#map the value of a slot to OVERDEFINED/const(Memory)
+        def getConst(varname:str)->tuple[bool,int]:
+            if varname.startswith("%"):
+                if ssa_is_const.get(varname)==None:
+                    return (False,0)
+                else:
+                    return (True,ssa_is_const[varname])
+            else:
+                if varname=='true' or varname=='false' or varname=='zeroinitializer':
+                    return (True,varname=='true')
+                else:
+                    return (True,int(varname))
+        while True:
+            flag=0
+            for i in range(bcnt):
+                discards=[]
+                new_memory={}
+                #initialize new_memory
+                for pred in predB[i]:
+                    pred_memory=memory[pred]
+                    for each in pred_memory:
+                        memory_object=pred_memory[each]
+                        if each in new_memory:
+                            new_memory[each].union(memory_object)
+                        else:
+                            new_memory[each]=memory_object
+                for blockop in block_op[i]:
+                    op=blockop.op
+                    if op[0].startswith("%"):
+                        varname=op[0]
+                        opcode=op[2]
+                        if opcode in self.arithmeticOps or opcode=='icmp':#i32
+                            r1=getConst(op[5]) if opcode=='icmp' else getConst(op[4])
+                            r2=getConst(op[6]) if opcode=='icmp' else getConst(op[5])
+                            if opcode=='icmp':
+                                opcode=op[3]
+                            ans=0
+                            flag=0
+                            if r1[0] and r2[0]:
+                                if opcode=='add':
+                                    ans=util.s32(r1[1]+r2[1])
+                                elif opcode=='and':
+                                    ans=util.s32(util.u32(r1[1])&util.u32(r2[1]))
+                                elif opcode=='or':
+                                    ans=util.s32(util.u32(r1[1])|util.u32(r2[1]))
+                                elif opcode=='xor':
+                                    ans=util.s32(util.u32(r1[1])^util.u32(r2[1]))
+                                elif opcode=='sub':
+                                    ans=util.s32(r1[1]-r2[1])
+                                elif opcode=='shl':
+                                    ans=util.s32(util.u32(r1[1])<<(r2[1]%32))
+                                elif opcode=='lshr':
+                                    ans=util.s32((util.u32(r1[1])>>(r2[1]%32)))
+                                elif opcode=='ashr':
+                                    ans=util.s32(r1[1])>>(r2[1]%32)
+                                elif opcode=='mul':
+                                    ans=util.s32(r1[1]*r2[1])
+                                elif opcode=='sdiv':
+                                    ans=util.div(r1[1],r2[1])[0]
+                                elif opcode=='udiv':
+                                    ans=util.s32(util.u32(r1[1])//util.u32(r2[1]))
+                                elif opcode=='srem':
+                                    ans=util.div(r1[1],r2[1])[1]
+                                elif opcode=='urem':
+                                    ans=util.s32(util.u32(r1[1])%util.u32(r2[1]))
+                                elif opcode=='sgt':
+                                    ans=(r1[1]>r2[1])
+                                elif opcode=='slt':
+                                    ans=(r1[1]<r2[1])
+                                elif opcode=='sge':
+                                    ans=(r1[1]>=r2[1])
+                                elif opcode=='sle':
+                                    ans=(r1[1]<=r2[1])
+                                elif opcode=='ugt':
+                                    ans=(util.u32(r1[1])>util.u32(r2[1]))
+                                elif opcode=='ult':
+                                    ans=(util.u32(r1[1])<util.u32(r2[1])) 
+                                elif opcode=='uge':
+                                    ans=(util.u32(r1[1])>=util.u32(r2[1]))
+                                elif opcode=='ule':
+                                    ans=(util.u32(r1[1])<=util.u32(r2[1]))
+                                elif opcode=="eq":
+                                    ans=(r1[1]==r2[1])
+                                elif opcode=="ne":
+                                    ans=(r1[1]!=r2[1])
+                                flag=1
+                            elif opcode in ['mul','and'] and ((r1[0] and r1[1]==0) or (r2[0] and r2[1]==0)):#special case
+                                ans=0
+                                flag=1
+                            elif opcode in ['shl','lshr','ashr','sdiv','udiv','srem','urem'] and (r1[0] and r1[1]==0):
+                                ans=0
+                                flag=1
+
+                            if flag==1:
+                                ssa_is_const[varname]=ans
+                                discards.append(blockop)
+
+                        elif opcode=='zext':
+                            r1=getConst(op[4])
+                            if r1[0]:
+                                ssa_is_const[varname]=r1[1]
+                                discards.append(blockop)
+
+                        elif opcode=='alloca':#slot
+                            alloc_type=op[3]
+                            new_memory[varname]=Memory(overdefined=True,value=0,dead=(alloc_type not in ['i32','i1','%Internal.Unit'] or alloca_used_in_other_ops.get(varname)))
+                        
+                        elif opcode=='load':
+                            base=op[5]
+                            memo=new_memory.get(base)
+                            if memo!=None and memo.dead==False and memo.overdefined==False:
+                                ssa_is_const[varname]=memo.value
+                                discards.append(blockop)
+                    elif op[0]=='store':
+                        value=getConst(op[2])
+                        base=op[4]
+                        if base in new_memory and new_memory[base].dead==False:
+                            if value[0]:
+                                new_memory[base]=Memory(overdefined=False,value=value[1])
+                            else:
+                                new_memory[base]=Memory(overdefined=True)
+
+                if new_memory!=memory[i]:
+                    flag=1
+                    memory[i]=new_memory
+                if len(discards):
+                    flag=1
+                    for each in discards:
+                        block_op[i].discard(each)
+                    discards=[]
+            if flag==0:
+                break
+
+                    
+        #substituion: replace all vars that are ssa_is_const with constant
+        self.ops=[]
+        for i in range(bcnt):
+            for blockop in sorted(block_op[i]):
+                op=blockop.op
+                for j in range(len(op)):
+                    if util.IsVar(op[j]) and op[j] in ssa_is_const:
+                        if op[0]=='br':
+                            val=ssa_is_const[op[j]]
+                            if val==0:
+                                op=['br','label',op[6]]
+                            else:
+                                op=['br','label',op[4]]
+                            break
+                        else:
+                            op[j]=str(ssa_is_const[op[j]])
+                self.ops.append(op)
 
         #newops=[]
         #for op in self.ops:
@@ -320,7 +497,6 @@ class Generator:
         defI=[]
         useB=[set() for _ in range(bcnt)]
         defB=[set() for _ in range(bcnt)]
-        sucB=[set() for _ in range(bcnt)]
         segB=[() for _ in range(bcnt)]
         icnt=0
         bcnt=0
@@ -350,10 +526,6 @@ class Generator:
                     defI[-1].add(self.varId[op[0]])
                     defB[bcnt-1]=defB[bcnt-1].union({self.varId[op[0]]})
                     
-                elif op[0]=='br':
-                    for j in range(len(op)):
-                        if op[j]=='label':
-                            sucB[bcnt-1].add(bname2id[op[j+1][1:]])
                 for j in range(1,len(op)):
                     if util.IsVar(op[j]):
                         useI[-1].add(self.varId[op[j]])
@@ -364,7 +536,6 @@ class Generator:
                     segB[bcnt-1]=(l,icnt-1)
                 l=icnt
                 bcnt+=1
-
         segB[bcnt-1]=(l,icnt-1)
 
         #calculate inB,outB
