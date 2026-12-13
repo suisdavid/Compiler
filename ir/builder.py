@@ -16,12 +16,13 @@ class Builder:
     
     basicTypes=['i32','u32','usize','isize','bool']
     integers=['i32','u32','usize','isize']
-    def __init__(self,checker:Checker,output:str):
+    def __init__(self,checker:Checker,output:str,inline:bool=True):
         self.StructDefinitions={}#structName(str)->IRStruct
         self.FunctionDefinitions={}#functionName(str)->IRFunction
         self.FunctionNewNames={}#functionName in checker->functionName in IR
         self.checker=checker#already done SemanticCheck
         self.output=output#output_path
+        self.inline=inline#whether inline
         self.tempctr=0
         self.varctr=0
         self.funcctr=0
@@ -1037,6 +1038,17 @@ class Builder:
                 return self.ParseExpression(scope,statement.expression,block_name,break_name=break_name,continue_name=continue_name)[1]
 
 
+    def CanInline(self,block:str)->bool:#less than 50 lines and  no other calls
+        lines=block.split('\n')
+        if len(lines)>300:
+            return False
+        for i in range(len(lines)):
+            op=list(filter(lambda x: x!='', lines[i].replace(',',' ').replace("="," = ").replace(" x ","x").split(' ')))
+            if len(op)>0 and (op[0]=='call' or (op[0].startswith("%") and op[2]=='call' and op[4][1:-1] not in ['print_i32','println_i32','get_i32'])):
+                return False
+        return True
+
+    
     def Build(self):
         self.StructDefinitions["Vec"]=IRStruct(identifier="Vec",field_names=["length","cap","base"],field_types=["i32","i32","& T"],size=12)
         self.StructDefinitions["Internal.Unit"]=IRStruct(identifier="Internal.Unit",field_names=[],field_types=[],size=0)
@@ -1189,6 +1201,13 @@ class Builder:
 
         #define main
         self.FunctionDefinitions['main']=IRFunction(identifier='main',retType='i32',param_names=[],param_types=[],block='    call %Internal.Unit @rx_source_main( )\n    ret i32 0\n',scope=None,body=None)
+        if self.inline:
+            for functionName in self.FunctionDefinitions:
+                if functionName in ['print_i32','println_i32','get_i32','main','rx_source_main']:#these functions cannot be made inline
+                    continue
+                block=self.FunctionDefinitions[functionName].block
+                if self.CanInline(block):
+                    util.inlineMap[functionName]=util.inlinePrune(block)
         #output
         with open(self.output,"w") as f:
             f.write('target triple = "riscv32-unknown-unknown-elf"\n\ndeclare void @print_i32(i32)\ndeclare void @println_i32(i32)\ndeclare i32 @get_i32()\ndeclare ptr @__rx_alloc(i32, i32)\n\n')
@@ -1198,13 +1217,13 @@ class Builder:
                 f.write(f"%{structName} = type{{ {description} }}\n\n")
 
             for functionName in self.FunctionDefinitions:
-                if functionName in ['print_i32','println_i32','get_i32']:
+                if functionName in ['print_i32','println_i32','get_i32'] or functionName in util.inlineMap:
                     continue
                 func=self.FunctionDefinitions[functionName]
                 params=", ".join([util.GetAllocType(func.param_types[i])+" "+func.param_names[i] for i in range(len(func.param_names))])
                 f.write(f"define {util.GetAllocType(func.retType)} @{functionName}({params})")
                 f.write("{\n")
-                f.write(func.block)
+                f.write(util.prune(func.block))
                 f.write("}\n\n")
                 self.retval.append(FunctionDescriptions(identifier=func.identifier,param_types=list(map(util.GetAllocType,func.param_types)),param_num=len(func.param_types),ret_size=util.GetAllocSize(func.retType),block=list(map(lambda s:s.strip(),func.block.split('\n')))))
             return self.retval

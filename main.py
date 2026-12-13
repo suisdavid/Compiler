@@ -35,10 +35,14 @@ def ast_build(file_name):
     visitor=ParserVisitor()
     return visitor.visitCrate(tree)
 
-if __name__=="__main__":#python3 main.py --stage <stage> <input_file> <output_file>
+if __name__=="__main__":#python3 main.py --stage --(not-inline) <stage> <input_file> <output_file>
     if len(sys.argv)<4:
         print("no file path provided!")
         sys.exit(1)
+    inline=True
+    if '--not-inline' in sys.argv:
+        inline=False
+        sys.argv.pop(sys.argv.index("--not-inline"))
     if sys.argv[1]!='--stage':
         print("unrecognized format")
         sys.exit(1)
@@ -59,7 +63,7 @@ if __name__=="__main__":#python3 main.py --stage <stage> <input_file> <output_fi
     if len(sys.argv)<5:
         print("no output file path provided!")
         sys.exit(1)
-    builder=Builder(checker,sys.argv[4])
+    builder=Builder(checker,sys.argv[4],inline=inline)
     functionDescriptions=builder.Build()
     if stage=="ir":
         sys.exit(0)

@@ -15,6 +15,7 @@ class Util:
         self.regMap={"zero":0,"ra":1,"sp":2,"gp":3,"tp":4,"t0":5,"t1":6,"t2":7,"s0":8,"s1":9,"a0":10,"a1":11,"a2":12,"a3":13,"a4":14,"a5":15,"a6":16,"a7":17,"s2":18,"s3":19,"s4":20,"s5":21,"s6":22,"s7":23,"s8":24,"s9":25,"s10":26,"s11":27,"t3":28,"t4":29,"t5":30,"t6":31}
         self.tempid=0
         self.tempmap={}
+        self.inlineMap={}
 
     def GenTempName(self)->int:#generate a temporary id as placeholder
         self.tempid+=1
@@ -41,13 +42,28 @@ class Util:
 
     def prune1(self,s:str)->str:#one line
         return '    '+s.strip()+'\n'
-    
-    def prune(self,s:str)->str:
+
+    def inlinePrune(self,s:str)->str:
         lines=s.split('\n')
         t=''
         flag=0
         for i in range(len(lines)):
             lines[i]=lines[i].strip()
+            op=list(filter(lambda x: x!='', lines[i].replace(',',' ').replace("="," = ").replace(" x ","x").split(' ')))
+            if len(op)==0:
+                continue
+            for j in range(len(op)):
+                if util.IsVar(op[j]):            
+                    op[j]=op[j].replace("%","%inline$_")
+                elif op[j]=='label':
+                    op[j+1]=op[j+1].replace("%","%blockinline$_")
+                elif op[j].endswith(":"):
+                    op[j]="blockinline$_"+op[j]
+                    break
+                elif op[j]=='ret':
+                    op=['store',op[1],op[2],'ptr','%inline_ans$']
+                    break
+            lines[i]=" ".join(op)
             if lines[i].startswith("#"):#use tempMap:
                 temp_id=int(lines[i][1:])
                 replacement=self.tempmap.get(temp_id)
@@ -64,6 +80,45 @@ class Util:
                     t+='    '+lines[i]+'\n'
                 if lines[i].startswith('ret'):
                     flag=1
+        return t
+
+    def prune(self,s:str)->str:
+        lines=s.split('\n')
+        t=''
+        flag=0
+        inlineId=0
+        for i in range(len(lines)):
+            lines[i]=lines[i].strip()
+            if lines[i].startswith("#"):#use tempMap:
+                temp_id=int(lines[i][1:])
+                replacement=self.tempmap.get(temp_id)
+                if replacement:
+                    t+='    '+replacement+'\n'
+
+            elif lines[i].endswith(":"):
+                t+=(f'    br label %{lines[i][:-1]}\n' if (not flag and not lines[i].startswith('entry') and not lines[i-1].startswith('br') and not lines[i-1]=='unreachable') else '')+lines[i]+'\n'
+                flag=0
+            elif lines[i].startswith("define") or lines[i].startswith("{") or lines[i].startswith("}"):
+                t+=lines[i]+'\n'
+            elif flag==0:
+                op=list(filter(lambda x: x!='', lines[i].replace(',',' ').replace("="," = ").replace(" x ","x").split(' ')))
+                if len(op)==0:
+                    continue
+                if op[0]=='call' and op[2][1:-1] in self.inlineMap: #void call
+                    inlineId+=1
+                    funcblock=self.inlineMap[op[2][1:-1]]
+                    t+=f'    br label %blockinline{inlineId}_entry\n'
+                    t+=funcblock.replace('$',str(inlineId))
+                elif op[0].startswith("%") and op[2]=='call' and op[4][1:-1] in self.inlineMap:
+                    inlineId+=1
+                    funcblock=self.inlineMap[op[4][1:-1]]
+                    t+=f'    %inline_ans{inlineId} = alloca {op[3]}\n    br label %blockinline{inlineId}_entry\n'
+                    t+=funcblock.replace('$',str(inlineId))
+                    t+=f'    {op[0]} = load {op[3]}, ptr %inline_ans{inlineId}\n'
+                else:
+                    t+='    '+lines[i]+'\n'
+            elif lines[i].startswith('ret'):
+                flag=1
         return t
 
     def GetIRType(self,type:str)->str:#replace all &mut with &
@@ -133,5 +188,5 @@ class Util:
         return self.GetIRAllocSize(type)<=4
 
     def IsVar(self,name:str)->bool:
-        return name.startswith("%temp") or name.startswith("%var") or name.startswith("%param") or name.startswith("%prm")
+        return name.startswith("%temp") or name.startswith("%var") or name.startswith("%param") or name.startswith("%prm") or name.startswith("%inline")
 util=Util()
