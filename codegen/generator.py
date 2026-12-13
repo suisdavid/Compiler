@@ -18,9 +18,9 @@ class Generator:
         
         def allocate(self,varName:str,varSize:int=4,is_param:bool=False)->Position:
             if not varName.startswith("%"): #immediate number
-                if varName=='true':
+                if varName=='true' or varName=='True':
                     return Position(reg=False,id=1,const=True)
-                elif varName=='false':
+                elif varName=='false' or varName=='False':
                     return Position(reg=False,id=0,const=True)
                 elif varName=='zeroinitializer':
                     return Position(reg=False,id=0,const=True)
@@ -329,12 +329,14 @@ class Generator:
                 else:
                     return (True,ssa_is_const[varname])
             else:
-                if varname=='true' or varname=='false' or varname=='zeroinitializer':
-                    return (True,varname=='true')
+                if varname in ['true','True','false','False','zeroinitializer']:
+                    return (True,varname in ['true','True'])
                 else:
                     return (True,int(varname))
+        lst_memory_flag=1
         while True:
             flag=0
+            memory_flag=0
             for i in range(bcnt):
                 discards=[]
                 new_memory={}
@@ -346,8 +348,8 @@ class Generator:
                         if each in new_memory:
                             new_memory[each].union(memory_object)
                         else:
-                            new_memory[each]=memory_object
-                for blockop in block_op[i]:
+                            new_memory[each]=Memory(memory_object.overdefined,memory_object.value,memory_object.dead)
+                for blockop in sorted(block_op[i]):
                     op=blockop.op
                     if op[0].startswith("%"):
                         varname=op[0]
@@ -358,7 +360,7 @@ class Generator:
                             if opcode=='icmp':
                                 opcode=op[3]
                             ans=0
-                            flag=0
+                            flg=0
                             if r1[0] and r2[0]:
                                 if opcode=='add':
                                     ans=util.s32(r1[1]+r2[1])
@@ -406,15 +408,15 @@ class Generator:
                                     ans=(r1[1]==r2[1])
                                 elif opcode=="ne":
                                     ans=(r1[1]!=r2[1])
-                                flag=1
+                                flg=1
                             elif opcode in ['mul','and'] and ((r1[0] and r1[1]==0) or (r2[0] and r2[1]==0)):#special case
                                 ans=0
-                                flag=1
+                                flg=1
                             elif opcode in ['shl','lshr','ashr','sdiv','udiv','srem','urem'] and (r1[0] and r1[1]==0):
                                 ans=0
-                                flag=1
+                                flg=1
 
-                            if flag==1:
+                            if flg==1:
                                 ssa_is_const[varname]=ans
                                 discards.append(blockop)
 
@@ -426,12 +428,12 @@ class Generator:
 
                         elif opcode=='alloca':#slot
                             alloc_type=op[3]
-                            new_memory[varname]=Memory(overdefined=True,value=0,dead=(alloc_type not in ['i32','i1','%Internal.Unit'] or alloca_used_in_other_ops.get(varname)))
+                            new_memory[varname]=Memory(overdefined=True,value=0,dead=(alloc_type not in ['i32','i1','%Internal.Unit'] or varname in alloca_used_in_other_ops))
                         
                         elif opcode=='load':
                             base=op[5]
                             memo=new_memory.get(base)
-                            if memo!=None and memo.dead==False and memo.overdefined==False:
+                            if lst_memory_flag==0 and memo!=None and memo.dead==False and memo.overdefined==False:
                                 ssa_is_const[varname]=memo.value
                                 discards.append(blockop)
                     elif op[0]=='store':
@@ -444,15 +446,16 @@ class Generator:
                                 new_memory[base]=Memory(overdefined=True)
 
                 if new_memory!=memory[i]:
-                    flag=1
+                    memory_flag=1
                     memory[i]=new_memory
                 if len(discards):
                     flag=1
                     for each in discards:
                         block_op[i].discard(each)
                     discards=[]
-            if flag==0:
+            if flag==0 and lst_memory_flag==0:
                 break
+            lst_memory_flag=memory_flag
 
                     
         #substituion: replace all vars that are ssa_is_const with constant
@@ -611,6 +614,14 @@ class Generator:
             pos=allocator.varpos.get(f"%param{i+1}")
             if pos and pos.reg:
                 allocator.segOfUse[pos.id].add((self.start[i],self.end[i]))
+
+        #Mem2Reg
+        self.Mem2Reg={}
+        for alloca_name in isalloca:
+            if alloca_name not in alloca_used_in_other_ops:
+                pos=allocator.varpos.get(alloca_name)
+                if pos!=None and pos.reg:
+                    self.Mem2Reg[alloca_name]=pos.id
                             
 
 
@@ -638,119 +649,65 @@ class Generator:
                     size=op[3]
                     r1=allocator.allocate(op[4])
                     r2=allocator.allocate(op[5])
-                
-                    if r1.const and r2.const:#constant folding
-                        if opcode=='add':
-                            allocator.varpos[rd]=Position(reg=False,id=util.s32(r1.id+r2.id),const=True)
-                        elif opcode=='and':
-                            allocator.varpos[rd]=Position(reg=False,id=util.s32(util.u32(r1.id)&util.u32(r2.id)),const=True)
-                        elif opcode=='or':
-                            allocator.varpos[rd]=Position(reg=False,id=util.s32(util.u32(r1.id)|util.u32(r2.id)),const=True)
-                        elif opcode=='xor':
-                            allocator.varpos[rd]=Position(reg=False,id=util.s32(util.u32(r1.id)^util.u32(r2.id)),const=True)
-                        elif opcode=='sub':
-                            allocator.varpos[rd]=Position(reg=False,id=util.s32(r1.id-r2.id),const=True)
-                        elif opcode=='shl':
-                            allocator.varpos[rd]=Position(reg=False,id=util.s32(util.u32(r1.id)<<(r2.id%32)),const=True)
-                        elif opcode=='lshr':
-                            allocator.varpos[rd]=Position(reg=False,id=util.s32((util.u32(r1.id)>>(r2.id%32))),const=True)
-                        elif opcode=='ashr':
-                            allocator.varpos[rd]=Position(reg=False,id=util.s32(r1.id)>>(r2.id%32),const=True)
-                        elif opcode=='mul':
-                            allocator.varpos[rd]=Position(reg=False,id=util.s32(r1.id*r2.id),const=True)
-                        elif opcode=='sdiv':
-                            allocator.varpos[rd]=Position(reg=False,id=util.div(r1.id,r2.id)[0],const=True)
-                        elif opcode=='udiv':
-                            allocator.varpos[rd]=Position(reg=False,id=util.s32(util.u32(r1.id)//util.u32(r2.id)),const=True)
-                        elif opcode=='srem':
-                            allocator.varpos[rd]=Position(reg=False,id=util.div(r1.id,r2.id)[1],const=True)
-                        elif opcode=='urem':
-                            allocator.varpos[rd]=Position(reg=False,id=util.s32(util.u32(r1.id)%util.u32(r2.id)),const=True)
-
-                    else:
-                        pos=allocator.allocate(rd)
-                        if r1.const and r1.id<2048 and r1.id>=-2048 and opcode in ['add','and','or','xor']:#no immediates for shifts!
-                            opcodeI=[Opcode.ADDI,Opcode.ANDI,Opcode.ORI,Opcode.XORI][['add','and','or','xor'].index(opcode)]
-                            r2=self.PutInReg(r2,0)
-                            self.ArithmeticEmit(opcodeI,pos,r2,r1.id)
-                        elif r2.const and r2.id<2048 and r2.id>-2048 and opcode in ['add','and','or','xor','sub']:
-                            r1=self.PutInReg(r1,0)
-                            if opcode=='sub':
-                                self.ArithmeticEmit(Opcode.ADDI,pos,r1,-r2.id)
-                            else:
-                                opcodeI=[Opcode.ADDI,Opcode.ANDI,Opcode.ORI,Opcode.XORI][['add','and','or','xor'].index(opcode)]
-                                self.ArithmeticEmit(opcodeI,pos,r1,r2.id)
+                    pos=allocator.allocate(rd)
+                    if r1.const and r1.id<2048 and r1.id>=-2048 and opcode in ['add','and','or','xor']:#no immediates for shifts!
+                        opcodeI=[Opcode.ADDI,Opcode.ANDI,Opcode.ORI,Opcode.XORI][['add','and','or','xor'].index(opcode)]
+                        r2=self.PutInReg(r2,0)
+                        self.ArithmeticEmit(opcodeI,pos,r2,r1.id)
+                    elif r2.const and r2.id<2048 and r2.id>-2048 and opcode in ['add','and','or','xor','sub']:
+                        r1=self.PutInReg(r1,0)
+                        if opcode=='sub':
+                            self.ArithmeticEmit(Opcode.ADDI,pos,r1,-r2.id)
                         else:
-                            opcodeN=[Opcode.ADD,Opcode.SUB,Opcode.MUL,Opcode.AND,Opcode.OR,Opcode.XOR,Opcode.SLL,Opcode.SRL,Opcode.SRA,Opcode.DIV,Opcode.DIVU,Opcode.REM,Opcode.REMU][self.arithmeticOps.index(opcode)]
-                            r1=self.PutInReg(r1,0)
-                            r2=self.PutInReg(r2,1)
-                            self.ArithmeticEmit(opcodeN,pos,r1,r2)
+                            opcodeI=[Opcode.ADDI,Opcode.ANDI,Opcode.ORI,Opcode.XORI][['add','and','or','xor'].index(opcode)]
+                            self.ArithmeticEmit(opcodeI,pos,r1,r2.id)
+                    else:
+                        opcodeN=[Opcode.ADD,Opcode.SUB,Opcode.MUL,Opcode.AND,Opcode.OR,Opcode.XOR,Opcode.SLL,Opcode.SRL,Opcode.SRA,Opcode.DIV,Opcode.DIVU,Opcode.REM,Opcode.REMU][self.arithmeticOps.index(opcode)]
+                        r1=self.PutInReg(r1,0)
+                        r2=self.PutInReg(r2,1)
+                        self.ArithmeticEmit(opcodeN,pos,r1,r2)
 
                 elif opcode =='icmp':#cmps
                     cmp=op[3]
                     size=op[4]
                     r1=allocator.allocate(op[5])
                     r2=allocator.allocate(op[6])
-
-                    if r1.const and r2.const:#constant folding
-                        if cmp=='sgt':
-                            allocator.varpos[rd]=Position(reg=False,id=(r1.id>r2.id),const=True)
-                        elif cmp=='slt':
-                            allocator.varpos[rd]=Position(reg=False,id=(r1.id<r2.id),const=True)
-                        elif cmp=='sge':
-                            allocator.varpos[rd]=Position(reg=False,id=(r1.id>=r2.id),const=True)
-                        elif cmp=='sle':
-                            allocator.varpos[rd]=Position(reg=False,id=(r1.id<=r2.id),const=True)
-                        elif cmp=='ugt':
-                            allocator.varpos[rd]=Position(reg=False,id=(util.u32(r1.id)>util.u32(r2.id)),const=True) 
-                        elif cmp=='ult':
-                            allocator.varpos[rd]=Position(reg=False,id=(util.u32(r1.id)<util.u32(r2.id)),const=True)  
-                        elif cmp=='uge':
-                            allocator.varpos[rd]=Position(reg=False,id=(util.u32(r1.id)>=util.u32(r2.id)),const=True)
-                        elif cmp=='ule':
-                            allocator.varpos[rd]=Position(reg=False,id=(util.u32(r1.id)<=util.u32(r2.id)),const=True)
-                        elif cmp=="eq":
-                            allocator.varpos[rd]=Position(reg=False,id=(r1.id==r2.id),const=True)
-                        elif cmp=="ne":
-                            allocator.varpos[rd]=Position(reg=False,id=(r1.id!=r2.id),const=True)
-
+                    pos=allocator.allocate(rd)
+                    if r2.const and r2.id<2048 and r2.id>=-2048 and cmp in ['slt','ult']:
+                        opcodeI=Opcode.SLTI if cmp=='slt' else Opcode.SLTIU
+                        r1=self.PutInReg(r1,0)
+                        self.ArithmeticEmit(opcodeI,pos,r1,r2.id)
                     else:
-                        pos=allocator.allocate(rd)
-                        if r2.const and r2.id<2048 and r2.id>=-2048 and cmp in ['slt','ult']:
-                            opcodeI=Opcode.SLTI if cmp=='slt' else Opcode.SLTIU
-                            r1=self.PutInReg(r1,0)
-                            self.ArithmeticEmit(opcodeI,pos,r1,r2.id)
-                        else:
-                            r1=self.PutInReg(r1,0)
-                            r2=self.PutInReg(r2,1)
-                            r3=util.regMap[util.tempregs[2]]
-                            if cmp=='slt':
-                                self.ArithmeticEmit(Opcode.SLT,pos,r1,r2)
-                            elif cmp=='sgt':
-                                self.ArithmeticEmit(Opcode.SLT,pos,r2,r1)
-                            elif cmp=='sge':
-                                self.Emit(Opcode.SLT,r3,r1,r2)
-                                self.ArithmeticEmit(Opcode.XORI,pos,r3,1)
-                            elif cmp=='sle':
-                                self.Emit(Opcode.SLT,r3,r2,r1)
-                                self.ArithmeticEmit(Opcode.XORI,pos,r3,1)
-                            elif cmp=='ult':
-                                self.ArithmeticEmit(Opcode.SLTU,pos,r1,r2)
-                            elif cmp=='ugt':
-                                self.ArithmeticEmit(Opcode.SLTU,pos,r2,r1)
-                            elif cmp=='uge':
-                                self.Emit(Opcode.SLTU,r3,r1,r2)
-                                self.ArithmeticEmit(Opcode.XORI,pos,r3,1)
-                            elif cmp=='ule':
-                                self.Emit(Opcode.SLTU,r3,r2,r1)
-                                self.ArithmeticEmit(Opcode.XORI,pos,r3,1)
-                            elif cmp=="eq":
-                                self.Emit(Opcode.XOR,r3,r2,r1)
-                                self.ArithmeticEmit(Opcode.SLTIU,pos,r3,1)
-                            elif cmp=="ne":
-                                self.Emit(Opcode.XOR,r3,r2,r1)
-                                self.Emit(Opcode.SLTIU,r3,r3,1)
-                                self.ArithmeticEmit(Opcode.XORI,pos,r3,1)
+                        r1=self.PutInReg(r1,0)
+                        r2=self.PutInReg(r2,1)
+                        r3=util.regMap[util.tempregs[2]]
+                        if cmp=='slt':
+                            self.ArithmeticEmit(Opcode.SLT,pos,r1,r2)
+                        elif cmp=='sgt':
+                            self.ArithmeticEmit(Opcode.SLT,pos,r2,r1)
+                        elif cmp=='sge':
+                            self.Emit(Opcode.SLT,r3,r1,r2)
+                            self.ArithmeticEmit(Opcode.XORI,pos,r3,1)
+                        elif cmp=='sle':
+                            self.Emit(Opcode.SLT,r3,r2,r1)
+                            self.ArithmeticEmit(Opcode.XORI,pos,r3,1)
+                        elif cmp=='ult':
+                            self.ArithmeticEmit(Opcode.SLTU,pos,r1,r2)
+                        elif cmp=='ugt':
+                            self.ArithmeticEmit(Opcode.SLTU,pos,r2,r1)
+                        elif cmp=='uge':
+                            self.Emit(Opcode.SLTU,r3,r1,r2)
+                            self.ArithmeticEmit(Opcode.XORI,pos,r3,1)
+                        elif cmp=='ule':
+                            self.Emit(Opcode.SLTU,r3,r2,r1)
+                            self.ArithmeticEmit(Opcode.XORI,pos,r3,1)
+                        elif cmp=="eq":
+                            self.Emit(Opcode.XOR,r3,r2,r1)
+                            self.ArithmeticEmit(Opcode.SLTIU,pos,r3,1)
+                        elif cmp=="ne":
+                            self.Emit(Opcode.XOR,r3,r2,r1)
+                            self.Emit(Opcode.SLTIU,r3,r3,1)
+                            self.ArithmeticEmit(Opcode.XORI,pos,r3,1)
 
 
                 elif opcode=='zext':#extend i1 to i32, nothing change
@@ -799,6 +756,8 @@ class Generator:
                         self.Load(pos, util.regMap[util.tempregs[0]])
 
                 elif opcode=='alloca':
+                    if op[0] in self.Mem2Reg:
+                        continue
                     size=util.GetIRAllocSize(op[3])
                     offset=allocator.stk_offset
                     allocator.stk_offset+=size
@@ -817,6 +776,9 @@ class Generator:
                         continue
                     pos=allocator.allocate(op[0],size)
                     base=allocator.allocate(op[5])
+                    if op[5] in self.Mem2Reg:
+                        self.Mov(pos,base)
+                        continue
                     r1=self.PutInReg(base,0,True)
                     if size==4:#no need to call the internal.memcpy function when load size<=4
                         self.Load(pos,r1)
@@ -854,6 +816,9 @@ class Generator:
                     continue
                 pos=allocator.allocate(op[2])
                 dest=allocator.allocate(op[4])
+                if op[4] in self.Mem2Reg:
+                    self.Mov(dest,pos)
+                    continue
                 r1=self.PutInReg(dest,1,True)
                 if size<=4:#no need to call the internal.memcpy function when load size<=4
                     self.Store(pos,r1)
