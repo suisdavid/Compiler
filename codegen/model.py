@@ -78,6 +78,7 @@ class Position:
     reg: bool #whether stored in register
     id: int #register id/ stack offset,signed 32
     const: bool=False #whether is constant
+    stk_offset: int|None = None #used specially for alloca values in stack addr rematerialization
 
 
 @dataclass

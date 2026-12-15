@@ -641,7 +641,7 @@ class Generator:
                 icnt+=1
             if op[0].startswith("%"):
                 id=self.varId[op[0]]
-                if self.end[id]==self.start[id]:#not used after this op
+                if self.end[id]==self.start[id] and not (op[2]=='call' and op[3][1:-1]=='get_i32'):#not used after this op
                     continue
                 opcode=op[2]
                 rd=op[0]
@@ -721,28 +721,63 @@ class Generator:
 
                 elif opcode=='getelementptr':
                     type=op[3]
-                    base=allocator.allocate(op[5])
-                    r0=self.PutInReg(base)
                     pos=allocator.allocate(op[0])
+                    base=allocator.allocate(op[5])
                     idx=allocator.allocate(op[-1])
-                    if len(op)>8:#the first idx must be zero
-                        if type.startswith("["):#array
-                            innerSize=util.GetIRAllocSize(util.GetArrayInfo(type)[0])
+                    if base.stk_offset!=None:
+                        sp=util.regMap['sp']
+                        if len(op)>8:#the first idx must be zero
+                            if type.startswith("["):#array
+                                innerSize=util.GetIRAllocSize(util.GetArrayInfo(type)[0])
+                                r1=self.PutInReg(idx,1)
+                                r2=self.LoadConst(innerSize,2)
+                                r3=util.regMap[util.tempregs[3]]
+                                self.Emit(Opcode.MUL,r3,r1,r2)
+                                if base.stk_offset<2048:
+                                    self.Emit(Opcode.ADDI,r3,r3,base.stk_offset)
+                                else:
+                                    self.Emit(Opcode.ADD,r3,r3,self.LoadConst(base.stk_offset,1))
+                                self.ArithmeticEmit(Opcode.ADD,pos,sp,r3)
+                            else:#struct, idx must be const
+                                offset=util.GetFieldOffset(type,idx.id)+base.stk_offset
+                                if offset<2048:
+                                    self.ArithmeticEmit(Opcode.ADDI,pos,sp,offset)
+                                else:
+                                    self.ArithmeticEmit(Opcode.ADD,pos,sp,self.LoadConst(offset,1))
+                        else:
+                            size=util.GetIRAllocSize(type)
                             r1=self.PutInReg(idx,1)
-                            r2=self.LoadConst(innerSize,2)
+                            r2=self.LoadConst(size,2)
+                            r3=util.regMap[util.tempregs[3]]
+                            self.Emit(Opcode.MUL,r3,r1,r2)
+                            if base.stk_offset<2048:
+                                self.Emit(Opcode.ADDI,r3,r3,base.stk_offset)
+                            else:
+                                self.Emit(Opcode.ADD,r3,r3,self.LoadConst(base.stk_offset,1))
+                            self.ArithmeticEmit(Opcode.ADD,pos,sp,r3)
+                    else:
+                        r0=self.PutInReg(base)
+                        if len(op)>8:#the first idx must be zero
+                            if type.startswith("["):#array
+                                innerSize=util.GetIRAllocSize(util.GetArrayInfo(type)[0])
+                                r1=self.PutInReg(idx,1)
+                                r2=self.LoadConst(innerSize,2)
+                                r3=util.regMap[util.tempregs[3]]
+                                self.Emit(Opcode.MUL,r3,r1,r2)
+                                self.ArithmeticEmit(Opcode.ADD,pos,r0,r3)
+                            else:#struct, idx must be const
+                                offset=util.GetFieldOffset(type,idx.id)
+                                if offset<2048:
+                                    self.ArithmeticEmit(Opcode.ADDI,pos,r0,offset)
+                                else:
+                                    self.ArithmeticEmit(Opcode.ADD,pos,r0,self.LoadConst(offset,1))
+                        else:
+                            size=util.GetIRAllocSize(type)
+                            r1=self.PutInReg(idx,1)
+                            r2=self.LoadConst(size,2)
                             r3=util.regMap[util.tempregs[3]]
                             self.Emit(Opcode.MUL,r3,r1,r2)
                             self.ArithmeticEmit(Opcode.ADD,pos,r0,r3)
-                        else:#struct, idx must be const
-                            r1=self.LoadConst(util.GetFieldOffset(type,idx.id),1)
-                            self.ArithmeticEmit(Opcode.ADD,pos,r0,r1)
-                    else:
-                        size=util.GetIRAllocSize(type)
-                        r1=self.PutInReg(idx,1)
-                        r2=self.LoadConst(size,2)
-                        r3=util.regMap[util.tempregs[3]]
-                        self.Emit(Opcode.MUL,r3,r1,r2)
-                        self.ArithmeticEmit(Opcode.ADD,pos,r0,r3)
 
                 elif opcode=='extractvalue':#Vec, const 
                     pos=allocator.allocate(op[0])
@@ -762,6 +797,7 @@ class Generator:
                     offset=allocator.stk_offset
                     allocator.stk_offset+=size
                     pos=allocator.allocate(op[0])
+                    pos.stk_offset=offset
                     sp=util.regMap['sp']
 
                     if offset<2048:
