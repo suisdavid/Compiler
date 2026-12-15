@@ -267,7 +267,7 @@ class Generator:
 
     def Optimize(self,allocator:Allocator,block:list[str]):
         isalloca={}
-        loaded={}
+        storeName={}
         stored={}
         alloca_used_in_other_ops={}
         bname2id={}
@@ -283,29 +283,49 @@ class Generator:
                 continue
             self.ops.append(op)
             if op[0].startswith("%") or op[0] in ['store','call','ret','br']: #useful instruction
-                if op[0].startswith("%"):
-                    if op[2]=='alloca':
-                        if util.RegStorable(op[3]):
-                            isalloca[op[0]]=1
-                    elif op[2]=='load':
-                        base=op[5]
-                        loaded[base]=1
+                if op[0].startswith("%") and op[2]=='alloca' and util.RegStorable(op[3]):
+                    isalloca[op[0]]=1
                 elif op[0]=='store':
                     base=op[4]
                     if not stored.get(base):
                         stored[base]=1
+                        storeName[base]=op[2]
                     else:
                         stored[base]+=1
-            elif op[0].endswith(":"):
-                block_op.append(set())
-                bname2id[op[0][:-1]]=bcnt
-                bcnt+=1
-            block_op[-1].add(BlockOp(i,op.copy()))
             for each in op:
                 if util.IsVar(each) and isalloca.get(each):
                     if not ((op[0].startswith("%") and op[0]!=each and op[2]=='load') or (op[0]=='store' and op[2]!=each) or (op[0]==each and op[2]=='alloca')):
                         alloca_used_in_other_ops[each]=1
-        
+
+        newops=[]
+        replace={}
+        for op in self.ops:
+            newops.append(op.copy())
+            if op[0].startswith("%"):
+                if op[2]=='alloca' and isalloca.get(op[0]) and op[0] not in alloca_used_in_other_ops and stored.get(op[0])==1:
+                    newops.pop()
+                elif op[2]=='load':
+                    base=op[5]
+                    if isalloca.get(base) and base not in alloca_used_in_other_ops and stored.get(base)==1:
+                        replace[op[0]]=storeName[base]
+                        newops.pop()
+
+            elif op[0]=='store':
+                base=op[4]
+                if isalloca.get(base) and base not in alloca_used_in_other_ops and stored.get(base)==1:#alloca used only once, replace
+                    newops.pop()
+        self.ops=[]
+        for op in newops:
+            for i in range(len(op)):
+                if op[i] in replace:
+                    op[i]=replace[op[i]]
+            self.ops.append(op.copy())
+            if op[0].endswith(":"):
+                block_op.append(set())
+                bname2id[op[0][:-1]]=bcnt
+                bcnt+=1
+            block_op[-1].add(BlockOp(i,op.copy()))
+
         #calculate block pred and succ
         sucB=[set() for _ in range(bcnt)]
         predB=[set() for _ in range(bcnt)]
@@ -319,7 +339,7 @@ class Generator:
                         bid=bname2id[op[j+1][1:]]
                         sucB[bcnt-1].add(bid)
                         predB[bid].add(bcnt-1)
-
+        #SCCP
         ssa_is_const={}#map the ssa name to const value(i32/i1)
         memory=[{} for _ in range(bcnt)]#map the value of a slot to OVERDEFINED/const(Memory)
         def getConst(varname:str)->tuple[bool,int]:
@@ -476,25 +496,6 @@ class Generator:
                             op[j]=str(ssa_is_const[op[j]])
                 self.ops.append(op)
 
-        #newops=[]
-        #for op in self.ops:
-            #newops.append(op)
-            #if op[0].startswith("%"):
-                #if op[2]=='alloca' and ((isalloca.get(op[0]) and stored.get(op[0])==1) or not loaded.get(op[0])):#not loaded or stored only once
-                   # newops.pop()
-                #elif op[2]=='load':
-                    #base=op[5]
-                    #if isalloca.get(base) and stored.get(base)==1:
-                       # newops[-1]=[op[0],'=','add','i32',storeName[base],'0']
-           # elif op[0]=='store':
-               # base=op[4]
-               # if not loaded.get(base):
-                  #  newops.pop()
-                #elif isalloca.get(base) and stored.get(base)==1:#alloca used only once, replace
-             #       storeName[base]=op[2]
-                  #  newops.pop()
-        #self.ops=newops
-
         #calculate use,def
         useI=[]
         defI=[]
@@ -583,7 +584,7 @@ class Generator:
                 allSeg.append(VarSegment(i,self.start[i],self.end[i]))
         allSeg.sort()
         active=set()#each element if of form (r,seg_index)
-        free_regs=[0]*util.regNum
+        free_regs=[0]*(util.regNum+util.paramNum-self.paramRegUsed)
         for i in range(len(allSeg)):
             seg=allSeg[i]
             if len(active)>0:
@@ -607,7 +608,7 @@ class Generator:
 
         for seg in allSeg:
             if seg.reg!=-1:
-                id=util.regMap[util.useregs[seg.reg]]
+                id=util.regMap[util.useregs[seg.reg]] if seg.reg<util.regNum else util.paramStart+util.paramNum-(seg.reg-util.regNum)-1
                 allocator.varpos[self.varName[seg.id]]=Position(reg=True,id=id)
                 allocator.segOfUse[id].add((seg.l,seg.r))
         for i in range(self.paramNum):#function parameters
@@ -1006,10 +1007,12 @@ class Generator:
             self.varId={}
             self.varStorable=[]
             self.varName=[]
+            self.paramRegUsed=0
             for i in range(function.param_num):
                 size=util.GetIRAllocSize(function.param_types[i])
                 self.varId[f"%param{i+1}"]=i
                 self.varStorable.append(size<=4)
+                self.paramRegUsed=min(util.paramNum,self.paramRegUsed+(size<=4))
                 self.varName.append(f"%param{i+1}")
             self.varCnt=self.paramNum=function.param_num
             self.asm=[]
