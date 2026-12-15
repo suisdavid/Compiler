@@ -1,49 +1,59 @@
 use rx::core::*;
 
-#[derive(Clone, Copy)]
-struct State {
-    x: i32,
-    y: i32,
-    z: i32,
-    flag: bool,
+fn next(state: &mut u32) -> u32 {
+    *state ^= *state << 13u32;
+    *state ^= *state >> 17u32;
+    *state ^= *state << 5u32;
+    *state
 }
-fn update(mut s: State, k: i32, bias: i32) -> State {
-    let invariant = bias * 9 + 17;
-    let common = s.x * 3 + s.y * 5;
-    let duplicate = s.x * 3 + s.y * 5;
-    let unused = s.z * 12345 + k * 77;
-    let neutral = (k & 0) + 0;
-    if 4 * 7 == 28 {
-        s.x = common + invariant + neutral;
-    } else {
-        s.x = unused;
+
+fn checksum(a: &Vec<i32>) -> i32 {
+    let mut hash = 2166136261u32;
+    let mut i = 0usize;
+    while i < a.len() {
+        hash = (hash ^ (a[i] as u32)) * 16777619u32;
+        i += 1usize;
     }
-    if s.flag {
-        s.y = duplicate - invariant;
-    } else {
-        s.y = duplicate + invariant;
-    }
-    s.z = s.z ^ (s.x + s.y);
-    s.flag = (s.z & 1) == 0;
-    s
+    hash as i32
 }
+
 fn main() {
-    let rounds = get_i32();
-    let seed = get_i32();
-    let bias = get_i32();
-    let mut s = State {
-        x: seed,
-        y: seed + 1,
-        z: seed + 2,
-        flag: true,
-    };
-    let mut i = 0;
-    while i < rounds {
-        s = update(s, i, bias);
-        i += 1;
+    let n = get_i32() as usize;
+    let mut seed = get_i32() as u32;
+    let mut d = Vec::<i32>::new();
+    let mut i = 0usize;
+    while i < n {
+        let mut j = 0usize;
+        while j < n {
+            let r = next(&mut seed);
+            let value = if i == j {
+                0
+            } else if r % 5u32 == 0u32 {
+                1000000
+            } else {
+                (r % 100u32) as i32 + 1
+            };
+            d.push(value);
+            j += 1usize;
+        }
+        i += 1usize;
     }
-    println_i32(s.x);
-    println_i32(s.y);
-    println_i32(s.z);
-    println_i32(s.flag as i32);
+    let mut k = 0usize;
+    while k < n {
+        i = 0usize;
+        while i < n {
+            let mut j = 0usize;
+            while j < n {
+                let candidate = d[i * n + k] + d[k * n + j];
+                if candidate < d[i * n + j] {
+                    d[i * n + j] = candidate;
+                }
+                j += 1usize;
+            }
+            i += 1usize;
+        }
+        k += 1usize;
+    }
+    println_i32(checksum(&d));
+    println_i32(d[n - 1usize]);
 }

@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 LLVM_BIN="$(brew --prefix llvm@22)/bin"
 
 # RX → LLVM IR
-python3 main.py sample.rx hello.ll
+python3 main.py --stage ir sample.rx hello.ll
 "$LLVM_BIN/opt" -passes=verify -disable-output hello.ll
 
 # LLVM IR → RV32IM 汇编

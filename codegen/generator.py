@@ -960,10 +960,12 @@ class Generator:
     def Generate(self):
         #register parameters
         for function in self.functions:
+            if function.identifier in util.inlineMap:
+                continue
             self.Register(function)
 
         for function in self.functions:
-            if function.identifier in self.reservedFunctionName:
+            if function.identifier in self.reservedFunctionName or function.identifier in util.inlineMap:
                 continue
             self.varId={}
             self.varStorable=[]

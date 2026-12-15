@@ -49,38 +49,41 @@ class Util:
         flag=0
         for i in range(len(lines)):
             lines[i]=lines[i].strip()
-            op=list(filter(lambda x: x!='', lines[i].replace(',',' ').replace("="," = ").replace(" x ","x").split(' ')))
-            if len(op)==0:
-                continue
-            for j in range(len(op)):
-                if util.IsVar(op[j]):            
-                    op[j]=op[j].replace("%","%inline$_")
-                elif op[j]=='label':
-                    op[j+1]=op[j+1].replace("%","%blockinline$_")
-                elif op[j].endswith(":"):
-                    op[j]="blockinline$_"+op[j]
-                    break
-                elif op[j]=='ret':
-                    op=['store',op[1],op[2],'ptr','%inline_ans$']
-                    break
-            lines[i]=" ".join(op)
             if lines[i].startswith("#"):#use tempMap:
                 temp_id=int(lines[i][1:])
                 replacement=self.tempmap.get(temp_id)
                 if replacement:
-                    t+='    '+replacement+'\n'
+                    lines[i]=replacement
+                else:
+                    continue
+            op=list(filter(lambda x: x!='', lines[i].replace(',',', ').replace("="," = ").split(' ')))
+            if len(op)==0:
+                continue
+            for j in range(len(op)):
+                if util.IsVar(op[j].replace(',','')):            
+                    op[j]=op[j].replace("%","%inline$_")
+                elif op[j]=='label':
+                    op[j+1]=op[j+1].replace("%","%blockinline$_")   
+            if op[0].endswith(":"):
+                op[0]="blockinline$_"+op[0]
+            elif op[0]=='ret':
+                t+=f'    store {util.FixAllocType(" ".join(op[1:-1]))} {op[-1]}, ptr %inline_ans$\n'
+                flag=1
 
-            elif lines[i].endswith(":"):
-                t+=(f'    br label %{lines[i][:-1]}\n' if (not flag and not lines[i].startswith('entry') and not lines[i-1].startswith('br') and not lines[i-1]=='unreachable') else '')+lines[i]+'\n'
+            lines[i]=" ".join(op)
+            if lines[i].endswith(":"):
+                if flag==1:
+                    t+=f'    br label %blockretinline$\n'+lines[i]+'\n'
+                    flag=0
+                else:
+                    t+=(f'    br label %{lines[i][:-1]}\n' if (not lines[i].startswith('entry') and not lines[i-1].startswith('br') and not lines[i-1]=='unreachable') else '')+lines[i]+'\n'
                 flag=0
-            elif lines[i].startswith("define") or lines[i].startswith("{") or lines[i].startswith("}"):
-                t+=lines[i]+'\n'
-            else:
-                if flag==0:
+            elif flag==0:
+                if lines[i].startswith("define") or lines[i].startswith("{") or lines[i].startswith("}"):
+                    t+=lines[i]+'\n'
+                else:
                     t+='    '+lines[i]+'\n'
-                if lines[i].startswith('ret'):
-                    flag=1
-        return t
+        return t+f'    br label %blockretinline$\n'
 
     def prune(self,s:str)->str:
         lines=s.split('\n')
@@ -93,9 +96,10 @@ class Util:
                 temp_id=int(lines[i][1:])
                 replacement=self.tempmap.get(temp_id)
                 if replacement:
-                    t+='    '+replacement+'\n'
-
-            elif lines[i].endswith(":"):
+                    lines[i]=replacement
+                else:
+                    continue
+            if lines[i].endswith(":"):
                 t+=(f'    br label %{lines[i][:-1]}\n' if (not flag and not lines[i].startswith('entry') and not lines[i-1].startswith('br') and not lines[i-1]=='unreachable') else '')+lines[i]+'\n'
                 flag=0
             elif lines[i].startswith("define") or lines[i].startswith("{") or lines[i].startswith("}"):
@@ -107,19 +111,36 @@ class Util:
                 if op[0]=='call' and op[2][1:-1] in self.inlineMap: #void call
                     inlineId+=1
                     funcblock=self.inlineMap[op[2][1:-1]]
-                    t+=f'    br label %blockinline{inlineId}_entry\n'
-                    t+=funcblock.replace('$',str(inlineId))
-                elif op[0].startswith("%") and op[2]=='call' and op[4][1:-1] in self.inlineMap:
+                    t+=f'    %inline_ans{inlineId} = alloca %Internal.Unit\n    br label %blockinline{inlineId}_entry\n'
+                    funcblock=funcblock.replace('$',str(inlineId))
+                    cnt=0
+                    for j in range(4,len(op),2):
+                        cnt+=1
+                        funcblock=funcblock.replace(f"%inline{inlineId}_param{cnt}",op[j])
+                    t+=funcblock+f'blockretinline{inlineId}:\n'
+                elif op[0].startswith("%") and op[2]=='call' and op[4][1:-1] in self.inlineMap:#non-void call
                     inlineId+=1
                     funcblock=self.inlineMap[op[4][1:-1]]
-                    t+=f'    %inline_ans{inlineId} = alloca {op[3]}\n    br label %blockinline{inlineId}_entry\n'
-                    t+=funcblock.replace('$',str(inlineId))
-                    t+=f'    {op[0]} = load {op[3]}, ptr %inline_ans{inlineId}\n'
+                    t+=f'    %inline_ans{inlineId} = alloca {util.FixAllocType(op[3])}\n    br label %blockinline{inlineId}_entry\n'
+                    funcblock=funcblock.replace('$',str(inlineId))
+                    cnt=0
+                    for j in range(6,len(op),2):
+                        cnt+=1
+                        funcblock=funcblock.replace(f"%inline{inlineId}_param{cnt}",op[j])
+                    t+=funcblock+f'blockretinline{inlineId}:\n'
+                    t+=f'    {op[0]} = load {util.FixAllocType(op[3])}, ptr %inline_ans{inlineId}\n'
                 else:
                     t+='    '+lines[i]+'\n'
-            elif lines[i].startswith('ret'):
-                flag=1
+                    if lines[i].startswith('ret'):
+                        flag=1
         return t
+
+    def FixAllocType(self,type:str)->str:
+        if type.endswith("]"):
+            idx=type.index('x')
+            return type[:idx]+' x '+self.FixAllocType(type[idx+1:-1])+']'
+        else:
+            return type
 
     def GetIRType(self,type:str)->str:#replace all &mut with &
         return type.replace('&mut','&')

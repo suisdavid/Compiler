@@ -1,15 +1,15 @@
 
 Exit code: 0
-Total cycles: 1753081
-Instruction parsed: 1981
+Total cycles: 857858
+Instruction parsed: 411
 Instruction counts:
-# simple   = 25022
-# mul      = 333
+# simple   = 7982
+# mul      = 1212
 # div      = 0
-# mem      = 26271
-# branch   = 3119
-# jump     = 3949
-# jalr     = 963
-# libcMem  = 122
-# libcIO   = 8
+# mem      = 12994
+# branch   = 1115
+# jump     = 1364
+# jalr     = 4
+# libcMem  = 6
+# libcIO   = 4
 # libcOp   = 0

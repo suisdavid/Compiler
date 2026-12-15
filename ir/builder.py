@@ -1223,7 +1223,8 @@ class Builder:
                 params=", ".join([util.GetAllocType(func.param_types[i])+" "+func.param_names[i] for i in range(len(func.param_names))])
                 f.write(f"define {util.GetAllocType(func.retType)} @{functionName}({params})")
                 f.write("{\n")
-                f.write(util.prune(func.block))
+                func.block=util.prune(func.block)
+                f.write(func.block)
                 f.write("}\n\n")
                 self.retval.append(FunctionDescriptions(identifier=func.identifier,param_types=list(map(util.GetAllocType,func.param_types)),param_num=len(func.param_types),ret_size=util.GetAllocSize(func.retType),block=list(map(lambda s:s.strip(),func.block.split('\n')))))
             return self.retval
