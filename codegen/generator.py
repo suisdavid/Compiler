@@ -267,6 +267,7 @@ class Generator:
 
     def Optimize(self,allocator:Allocator,block:list[str]):
         isalloca={}
+        weak_isalloca={}
         storeName={}
         stored={}
         alloca_used_in_other_ops={}
@@ -283,8 +284,10 @@ class Generator:
                 continue
             self.ops.append(op)
             if op[0].startswith("%") or op[0] in ['store','call','ret','br']: #useful instruction
-                if op[0].startswith("%") and op[2]=='alloca' and util.RegStorable(op[3]):
-                    isalloca[op[0]]=1
+                if op[0].startswith("%") and op[2]=='alloca':
+                    weak_isalloca[op[0]]=1
+                    if util.RegStorable(op[3]):
+                        isalloca[op[0]]=1
                 elif op[0]=='store':
                     base=op[4]
                     if not stored.get(base):
@@ -293,7 +296,7 @@ class Generator:
                     else:
                         stored[base]+=1
             for each in op:
-                if util.IsVar(each) and isalloca.get(each):
+                if util.IsVar(each) and weak_isalloca.get(each):
                     if not ((op[0].startswith("%") and op[0]!=each and op[2]=='load') or (op[0]=='store' and op[2]!=each) or (op[0]==each and op[2]=='alloca')):
                         alloca_used_in_other_ops[each]=1
 
@@ -302,23 +305,25 @@ class Generator:
         for op in self.ops:
             newops.append(op.copy())
             if op[0].startswith("%"):
-                if op[2]=='alloca' and isalloca.get(op[0]) and op[0] not in alloca_used_in_other_ops and stored.get(op[0])==1:
+                if op[2]=='alloca' and weak_isalloca.get(op[0]) and op[0] not in alloca_used_in_other_ops and stored.get(op[0])==1:
                     newops.pop()
                 elif op[2]=='load':
                     base=op[5]
-                    if isalloca.get(base) and base not in alloca_used_in_other_ops and stored.get(base)==1:
-                        replace[op[0]]=storeName[base]
+                    if weak_isalloca.get(base) and base not in alloca_used_in_other_ops and stored.get(base)==1:
+                        value=storeName[base]
+                        replace[op[0]]=replace.get(value,value)
                         newops.pop()
 
             elif op[0]=='store':
                 base=op[4]
-                if isalloca.get(base) and base not in alloca_used_in_other_ops and stored.get(base)==1:#alloca used only once, replace
+                if weak_isalloca.get(base) and base not in alloca_used_in_other_ops and stored.get(base)==1:#alloca used only once, replace
                     newops.pop()
         self.ops=[]
-        for op in newops:
-            for i in range(len(op)):
-                if op[i] in replace:
-                    op[i]=replace[op[i]]
+        for i in range(len(newops)):
+            op=newops[i]
+            for j in range(len(op)):
+                if op[j] in replace:
+                    op[j]=replace[op[j]]
             self.ops.append(op.copy())
             if op[0].endswith(":"):
                 block_op.append(set())
