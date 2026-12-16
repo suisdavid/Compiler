@@ -67,7 +67,7 @@ class Util:
             if op[0].endswith(":"):
                 op[0]="blockinline$_"+op[0]
             elif op[0]=='ret':
-                t+=f'    store {util.FixAllocType(" ".join(op[1:-1]))} {op[-1]}, ptr %inline_ans$\n'
+                t+=f'    store {" ".join(op[1:-1])} {op[-1]}, ptr %inline_ans$\n'
                 flag=1
 
             lines[i]=" ".join(op)
@@ -116,7 +116,8 @@ class Util:
                     cnt=0
                     for j in range(4,len(op),2):
                         cnt+=1
-                        funcblock=funcblock.replace(f"%inline{inlineId}_param{cnt}",op[j])
+                        for suffix in [" ",',',"\n"]:
+                            funcblock=funcblock.replace(f"%inline{inlineId}_param{cnt}{suffix}",op[j]+suffix)
                     t+=funcblock+f'blockretinline{inlineId}:\n'
                 elif op[0].startswith("%") and op[2]=='call' and op[4][1:-1] in self.inlineMap:#non-void call
                     inlineId+=1
@@ -126,7 +127,8 @@ class Util:
                     cnt=0
                     for j in range(6,len(op),2):
                         cnt+=1
-                        funcblock=funcblock.replace(f"%inline{inlineId}_param{cnt}",op[j])
+                        for suffix in [" ",',',"\n"]:
+                            funcblock=funcblock.replace(f"%inline{inlineId}_param{cnt}{suffix}",op[j]+suffix)
                     t+=funcblock+f'blockretinline{inlineId}:\n'
                     t+=f'    {op[0]} = load {util.FixAllocType(op[3])}, ptr %inline_ans{inlineId}\n'
                 else:

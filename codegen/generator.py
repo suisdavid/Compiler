@@ -83,7 +83,7 @@ class Generator:
 
 
     def LoadConst(self,offset:int,available:int=0)->int:#load offset into the available temp register
-        rd=util.regMap[util.tempregs[3]] 
+        rd=util.regMap[util.tempregs[available]] 
         offset=util.s32(offset)
         if offset>=0:
             if offset%4096>=2048:
@@ -100,9 +100,8 @@ class Generator:
             else:
                 self.Emit(Opcode.LUI,rd,-(offset>>12))
                 offset=-(offset%4096)
-        res=util.regMap[util.tempregs[available]]
-        self.Emit(Opcode.ADDI,res,rd,offset)
-        return res
+        self.Emit(Opcode.ADDI,rd,rd,offset)
+        return rd
 
 
     def Load(self,pos:Position,r1:int):#Load four bytes from r1(addr) into po
