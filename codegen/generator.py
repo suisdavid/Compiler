@@ -330,7 +330,7 @@ class Generator:
                 bcnt+=1
             block_op[-1].add(BlockOp(i,op.copy()))
 
-        #calculate block pred and succ
+        #calculate block pred and succ 
         sucB=[set() for _ in range(bcnt)]
         predB=[set() for _ in range(bcnt)]
         bcnt=0
@@ -343,6 +343,7 @@ class Generator:
                         bid=bname2id[op[j+1][1:]]
                         sucB[bcnt-1].add(bid)
                         predB[bid].add(bcnt-1)
+
         #SCCP
         ssa_is_const={}#map the ssa name to const value(i32/i1)
         memory=[{} for _ in range(bcnt)]#map the value of a slot to OVERDEFINED/const(Memory)
@@ -482,7 +483,7 @@ class Generator:
             lst_memory_flag=memory_flag
 
                     
-        #substituion: replace all vars that are ssa_is_const with constant
+        #substitution: replace all vars that are ssa_is_const with constant
         self.ops=[]
         for i in range(bcnt):
             for blockop in sorted(block_op[i]):
@@ -500,6 +501,111 @@ class Generator:
                             op[j]=str(ssa_is_const[op[j]])
                 self.ops.append(op)
 
+        ###LICM
+        #calculate defBlock and build CFG
+        defBlock=[-1 for _ in range(self.paramNum)]
+        sucB=[set() for _ in range(bcnt)]
+        predB=[set() for _ in range(bcnt)]
+        dom=[(1<<i) for i in range(bcnt)]# use bitset to express domination relation
+        bcnt=0
+        for op in self.ops:
+            if op[0].endswith(":"):
+                bcnt+=1
+            elif op[0]=='br':
+                for j in range(len(op)):
+                    if op[j]=='label':
+                        bid=bname2id[op[j+1][1:]]
+                        sucB[bcnt-1].add(bid)
+                        predB[bid].add(bcnt-1)
+            elif op[0].startswith("%"):
+                self.varId[op[0]]=self.varCnt
+                defBlock.append(bcnt-1)
+                type=op[3]
+                if op[2]=='icmp':
+                    type=op[4]
+                elif op[2]=='getelementptr':
+                    type='ptr'
+                elif op[2]=='extractvalue' or op[2]=='zext':#only Vec uses extractvalue!
+                    type='i32'
+                elif op[2]=='freeze':
+                    type='%Internal.Unit'
+                self.varStorable.append(util.RegStorable(type))
+                self.varName.append(op[0])
+                self.varCnt+=1
+
+        #DOM and backedges
+        while True:
+            flag=0
+            for i in range(bcnt):
+                t=-1
+                for j in predB[i]:
+                    t=(t&dom[j]) if t!=-1 else dom[j]
+                t=(t|(1<<i)) if t!=-1 else (1<<i)
+                if dom[i]!=t:
+                    flag=1
+                    dom[i]=t
+            if flag==0:
+                break
+        backedges=[]
+        for u in range(bcnt):
+            for h in range(sucB[i]):
+                if dom[h]&(1<<i):
+                    backedges.append((u,h))
+        def preDFS(u:int,h:int,stack:list[int])->bool:
+            if u==h:
+                return True
+            stack.append(u)
+            for v in predB[u]:
+                if (self.vis&(1<<v))==0:
+                    self.vis|=(1<<v)
+                    if preDFS(v,h,stack):
+                        return True
+            stack.pop()
+            return False
+                    
+        #calculate natural cycles and headers and preheaders for LICM
+        loops=[set() for _ in range(bcnt)]
+        headers=set()
+        preheader=[-1 for _ in range(bcnt)]
+        for u,h in backedges:
+            headers.add(h)
+            self.vis=(1<<u)
+            stack=[h]
+            preDFS(u,h,stack)
+            loops[h]=loops[h].union(set(stack))
+        headers=list(headers)
+        for header in headers:
+            if len(predB[header])==1:
+                x=min(predB[header])
+                if x not in loops[header] and sucB[x]=={header}:
+                    preheader[header]=x
+        headers=[each for each in headers if preheader[each]!=-1].sort(key=lambda each:len(loops[each]))
+
+        def canMove(header:int,op:list[str])->bool:
+            if not op[0].startswith("%"):
+                return False
+            name=op[0]
+            opcode=op[2]
+            if opcode in ['add','sub','mul','and','or','xor','shl','lshr','ashr','icmp']:
+                r1,r2=(op[4],op[5]) if opcode!='icmp' or (op[5],op[6])
+                if (not r1.startswith("%") or defBlock[r1] not in loops[header]) and (not r2.startswith("%") or defBlock[r2] not in loops[header]):
+                    return True
+            elif opcode=='zext':
+                'zext','getelementptr','extractvalue']:
+
+        #LICM core
+        for header in headers:
+            while True:
+                flag=0
+                for inloop_block in loops[header]:
+                    discards=[]
+                    for blockop in sorted(block_op[inloop_block]):
+                        op=blockop.op
+                        if canMove(header,op):
+
+                        
+             
+
         #calculate use,def
         useI=[]
         defI=[]
@@ -516,21 +622,6 @@ class Generator:
                 defI.append(set())
                 useI.append(set())
                 if op[0].startswith("%"):
-                    self.varId[op[0]]=self.varCnt
-                    type=op[3]
-                    if op[2]=='icmp':
-                        type=op[4]
-                    elif op[2]=='getelementptr':
-                        type='ptr'
-                    elif op[2]=='extractvalue' or op[2]=='zext':#only Vec uses extractvalue!
-                        type='i32'
-                    elif op[2]=='freeze':
-                        type='%Internal.Unit'
-
-                    self.varStorable.append(util.RegStorable(type))
-                    self.varName.append(op[0])
-                    self.varCnt+=1
-
                     defI[-1].add(self.varId[op[0]])
                     defB[bcnt-1]=defB[bcnt-1].union({self.varId[op[0]]})
                     
