@@ -274,7 +274,7 @@ class Generator:
         bcnt=0
         icnt=0
         l=0
-        block_op=[]
+        block_op=[]#list of set of blockops
         self.ops=[]
         #alloca optimization(need further polishing)
         for i in range(len(block)):
@@ -499,7 +499,8 @@ class Generator:
                             break
                         else:
                             op[j]=str(ssa_is_const[op[j]])
-                self.ops.append(op)
+                blockop.op=op
+                self.ops.append(op.copy())
 
         ###LICM
         #calculate defBlock and build CFG
@@ -548,8 +549,8 @@ class Generator:
                 break
         backedges=[]
         for u in range(bcnt):
-            for h in range(sucB[i]):
-                if dom[h]&(1<<i):
+            for h in sucB[u]:
+                if (dom[h]&(1<<u))!=0:
                     backedges.append((u,h))
         def preDFS(u:int,h:int,stack:list[int])->bool:
             if u==h:
@@ -579,19 +580,25 @@ class Generator:
                 x=min(predB[header])
                 if x not in loops[header] and sucB[x]=={header}:
                     preheader[header]=x
-        headers=[each for each in headers if preheader[each]!=-1].sort(key=lambda each:len(loops[each]))
-
+        headers=[each for each in headers if preheader[each]!=-1]
+        headers.sort(key=lambda each:len(loops[each]))
         def canMove(header:int,op:list[str])->bool:
             if not op[0].startswith("%"):
                 return False
-            name=op[0]
             opcode=op[2]
             if opcode in ['add','sub','mul','and','or','xor','shl','lshr','ashr','icmp']:
-                r1,r2=(op[4],op[5]) if opcode!='icmp' or (op[5],op[6])
-                if (not r1.startswith("%") or defBlock[r1] not in loops[header]) and (not r2.startswith("%") or defBlock[r2] not in loops[header]):
+                r1,r2=(op[4],op[5]) if opcode!='icmp' else (op[5],op[6])
+                if (not r1.startswith("%") or defBlock[self.varId[r1]] not in loops[header]) and (not r2.startswith("%") or defBlock[self.varId[r2]] not in loops[header]):
                     return True
-            elif opcode=='zext':
-                'zext','getelementptr','extractvalue']:
+            elif opcode in ['zext','extractvalue']:
+                r1=op[4]
+                if not r1.startswith("%") or defBlock[self.varId[r1]] not in loops[header]:
+                    return True
+            elif opcode=='getelementptr':
+                r1,r2=op[5],op[-1]
+                if (not r1.startswith("%") or defBlock[self.varId[r1]] not in loops[header]) and (not r2.startswith("%") or defBlock[self.varId[r2]] not in loops[header]):
+                    return True
+            return False
 
         #LICM core
         for header in headers:
@@ -602,8 +609,24 @@ class Generator:
                     for blockop in sorted(block_op[inloop_block]):
                         op=blockop.op
                         if canMove(header,op):
-
+                            final_op=max(block_op[preheader[header]])
+                            block_op[preheader[header]].discard(final_op)
+                            block_op[preheader[header]].add(BlockOp(final_op.id,blockop.op))
+                            block_op[preheader[header]].add(BlockOp(final_op.id+1,final_op.op))                
+                            discards.append(blockop)
+                    if len(discards)>0:
+                        flag=1
+                        for blockop in discards:
+                            block_op[inloop_block].discard(blockop)
+                            name=blockop.op[0]
+                            defBlock[self.varId[name]]=preheader[header]#now defined in preheader
                         
+                if flag==0:
+                    break
+        self.ops=[]
+        for i in range(bcnt):
+            for blockop in sorted(block_op[i]):
+                self.ops.append(blockop.op)
              
 
         #calculate use,def
