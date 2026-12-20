@@ -528,7 +528,7 @@ class Generator:
                     type=op[4]
                 elif op[2]=='getelementptr':
                     type='ptr'
-                    if op[3]=='%Vec':
+                    if op[3]=='%Vec' and len(op)==10:
                         vec_field[op[0]]=op[5]
                         if int(op[-1])==2:#data field
                             vec_data.add(op[0])
@@ -547,6 +547,7 @@ class Generator:
         vec_private=vecs.copy() #vecs without address escape
         vec_writes=[set() for _ in range(bcnt)]
         vec_initialized={v:0 for v in vecs}
+        call_blocks=set()
         bcnt=0
         for op in self.ops:
             if op[0].endswith(":"):
@@ -556,10 +557,12 @@ class Generator:
                     for i in range(6,len(op),2):
                         if op[i-1]=='ptr' and op[i] in vec_private:
                             vec_private.discard(op[i])
+                    call_blocks.add(bcnt-1)
             elif op[0]=='call':
                 for i in range(4,len(op),2):
                     if op[i-1]=='ptr' and op[i] in vec_private:
                         vec_private.discard(op[i])
+                call_blocks.add(bcnt-1)
             elif op[0]=='ret' and op[1]=='ptr' and op[2] in vec_private:
                 vec_private.discard(op[2])
             elif op[0]=='store':
@@ -664,6 +667,8 @@ class Generator:
 
         #LICM core
         for header in headers:
+            if loops[header]&call_blocks:#skip loops with calls
+                continue
             #calculate stable vecs in each loop
             stable=vec_private.copy()
             for inloop_block in loops[header]:
