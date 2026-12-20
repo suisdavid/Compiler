@@ -507,8 +507,9 @@ class Generator:
         defBlock=[-1 for _ in range(self.paramNum)]
         sucB=[set() for _ in range(bcnt)]
         predB=[set() for _ in range(bcnt)]
-        dom=[(1<<bcnt)-1 for _ in range(bcnt)]# use bitset to express domination relation
-        dom[0]=1
+        vecs=set() #all local vecs
+        vec_field={} #the Vec that a field belongs to
+        vec_data=set()
         bcnt=0
         for op in self.ops:
             if op[0].endswith(":"):
@@ -527,20 +528,73 @@ class Generator:
                     type=op[4]
                 elif op[2]=='getelementptr':
                     type='ptr'
+                    if op[3]=='%Vec':
+                        vec_field[op[0]]=op[5]
+                        if int(op[-1])==2:#data field
+                            vec_data.add(op[0])
+
                 elif op[2]=='extractvalue' or op[2]=='zext':#only Vec uses extractvalue!
                     type='i32'
                 elif op[2]=='freeze':
                     type='%Internal.Unit'
+                elif op[2]=='alloca' and op[3]=='%Vec':
+                    vecs.add(op[0])
                 self.varStorable.append(util.RegStorable(type))
                 self.varName.append(op[0])
                 self.varCnt+=1
 
+        #vec info gather
+        vec_private=vecs.copy() #vecs without address escape
+        vec_writes=[set() for _ in range(bcnt)]
+        vec_initialized={v:0 for v in vecs}
+        bcnt=0
+        for op in self.ops:
+            if op[0].endswith(":"):
+                bcnt+=1
+            elif op[0].startswith("%"):
+                if op[2]=='call':
+                    for i in range(6,len(op),2):
+                        if op[i-1]=='ptr' and op[i] in vec_private:
+                            vec_private.discard(op[i])
+            elif op[0]=='call':
+                for i in range(4,len(op),2):
+                    if op[i-1]=='ptr' and op[i] in vec_private:
+                        vec_private.discard(op[i])
+            elif op[0]=='ret' and op[1]=='ptr' and op[2] in vec_private:
+                vec_private.discard(op[2])
+            elif op[0]=='store':
+                if op[1]=='%Vec' and op[4] in vec_private:
+                    vec_writes[bcnt-1].add(op[4])
+                    vec_initialized[op[4]]|=(1<<(bcnt-1))
+                elif op[1]=='ptr':
+                    if op[2] in vec_private:
+                        vec_private.discard(op[2])
+                    if op[2] in vec_data:
+                        vec_private.discard(vec_field[op[2]])
+                    if op[4] in vec_data:
+                        vec_writes[bcnt-1].add(vec_field[op[4]])
+
+
+        reachable=1
+        stack=[0]
+        while len(stack)>0:
+            u=stack.pop()
+            for v in sucB[u]:
+                if (reachable&(1<<v))==0:
+                    reachable|=(1<<v)
+                    stack.append(v)
+        dom=[reachable for _ in range(bcnt)]# use bitset to express domination relation
+        dom[0]=1
         #DOM and backedges
         while True:
             flag=0
             for i in range(1,bcnt):
+                if (reachable&(1<<i))==0:
+                    continue
                 t=-1
                 for j in predB[i]:
+                    if (reachable&(1<<j))==0:
+                        continue
                     t=(t&dom[j]) if t!=-1 else dom[j]
                 t=(t|(1<<i)) if t!=-1 else (1<<i)
                 if dom[i]!=t:
@@ -552,18 +606,14 @@ class Generator:
         for u in range(bcnt):
             for h in sucB[u]:
                 if (dom[u]&(1<<h))!=0:
-                    print(u,h)
                     backedges.append((u,h))
-        def preDFS(u:int,h:int,stack:list[int]):
+        def preDFS(u:int,h:int):
             if u==h:
                 return
-            stack.append(u)
             for v in predB[u]:
-                if (self.vis&(1<<v))==0:
-                    self.vis|=(1<<v)
-                    preDFS(v,h,stack)    
-            stack.pop()
-            return False
+                if v not in self.vis:
+                    self.vis.add(v)
+                    preDFS(v,h)    
                     
         #calculate natural cycles and headers and preheaders for LICM
         loops=[set() for _ in range(bcnt)]
@@ -571,10 +621,9 @@ class Generator:
         preheader=[-1 for _ in range(bcnt)]
         for u,h in backedges:
             headers.add(h)
-            self.vis=(1<<u)
-            stack=[h]
-            preDFS(u,h,stack)
-            loops[h]=loops[h].union(set(stack))
+            self.vis={u}
+            preDFS(u,h)
+            loops[h]=loops[h].union(self.vis)
         headers=list(headers)
         for header in headers:
             outside=predB[header].difference(loops[header])#the predecessor blocks of header outside its loop
@@ -584,7 +633,7 @@ class Generator:
                     preheader[header]=x
         headers=[each for each in headers if preheader[each]!=-1]
         headers.sort(key=lambda each:len(loops[each]))
-        def canMove(header:int,op:list[str])->bool:
+        def canMove(header:int,op:list[str],stable:set[int])->bool:
             if not op[0].startswith("%"):
                 return False
             opcode=op[2]
@@ -600,18 +649,32 @@ class Generator:
                 r1,r2=op[5],op[-1]
                 if (not r1.startswith("%") or defBlock[self.varId[r1]] not in loops[header]) and (not r2.startswith("%") or defBlock[self.varId[r2]] not in loops[header]):
                     return True
+            elif opcode=='load':
+                addr=op[5]
+                if op[3]!='ptr' or addr not in vec_data:
+                    return False
+                vec_name=vec_field[addr]
+                p=preheader[header]
+                if vec_name not in stable or (vec_initialized[vec_name]&dom[p])==0:#not stable vec or not initialized before p
+                    return False
+                d=defBlock[self.varId[addr]]#the addr is defined before preheader
+                return (dom[p]&(1<<d))!=0
+
             return False
 
         #LICM core
         for header in headers:
-            print(header,preheader[header])
+            #calculate stable vecs in each loop
+            stable=vec_private.copy()
+            for inloop_block in loops[header]:
+                stable=stable.difference(vec_writes[inloop_block])
             while True:
                 flag=0
                 for inloop_block in loops[header]:
                     discards=[]
                     for blockop in sorted(block_op[inloop_block]):
                         op=blockop.op
-                        if canMove(header,op):
+                        if canMove(header,op,stable):
                             final_op=max(block_op[preheader[header]])
                             block_op[preheader[header]].discard(final_op)
                             block_op[preheader[header]].add(BlockOp(final_op.id,blockop.op))
@@ -620,7 +683,6 @@ class Generator:
                     if len(discards)>0:
                         flag=1
                         for blockop in discards:
-                            print(blockop)
                             block_op[inloop_block].discard(blockop)
                             name=blockop.op[0]
                             defBlock[self.varId[name]]=preheader[header]#now defined in preheader
