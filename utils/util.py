@@ -76,7 +76,7 @@ class Util:
                     t+=f'    br label %blockretinline$\n'+lines[i]+'\n'
                     flag=0
                 else:
-                    t+=(f'    br label %{lines[i][:-1]}\n' if (not lines[i].startswith('entry') and not lines[i-1].startswith('br') and not lines[i-1]=='unreachable') else '')+lines[i]+'\n'
+                    t+=(f'    br label %{lines[i][:-1]}\n' if (not 'entry' in lines[i] and not lines[i-1].startswith('br') and not lines[i-1]=='unreachable') else '')+lines[i]+'\n'
                 flag=0
             elif flag==0:
                 if lines[i].startswith("define") or lines[i].startswith("{") or lines[i].startswith("}"):

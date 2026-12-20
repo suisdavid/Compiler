@@ -507,7 +507,8 @@ class Generator:
         defBlock=[-1 for _ in range(self.paramNum)]
         sucB=[set() for _ in range(bcnt)]
         predB=[set() for _ in range(bcnt)]
-        dom=[(1<<i) for i in range(bcnt)]# use bitset to express domination relation
+        dom=[(1<<bcnt)-1 for _ in range(bcnt)]# use bitset to express domination relation
+        dom[0]=1
         bcnt=0
         for op in self.ops:
             if op[0].endswith(":"):
@@ -537,7 +538,7 @@ class Generator:
         #DOM and backedges
         while True:
             flag=0
-            for i in range(bcnt):
+            for i in range(1,bcnt):
                 t=-1
                 for j in predB[i]:
                     t=(t&dom[j]) if t!=-1 else dom[j]
@@ -550,17 +551,17 @@ class Generator:
         backedges=[]
         for u in range(bcnt):
             for h in sucB[u]:
-                if (dom[h]&(1<<u))!=0:
+                if (dom[u]&(1<<h))!=0:
+                    print(u,h)
                     backedges.append((u,h))
-        def preDFS(u:int,h:int,stack:list[int])->bool:
+        def preDFS(u:int,h:int,stack:list[int]):
             if u==h:
-                return True
+                return
             stack.append(u)
             for v in predB[u]:
                 if (self.vis&(1<<v))==0:
                     self.vis|=(1<<v)
-                    if preDFS(v,h,stack):
-                        return True
+                    preDFS(v,h,stack)    
             stack.pop()
             return False
                     
@@ -576,9 +577,10 @@ class Generator:
             loops[h]=loops[h].union(set(stack))
         headers=list(headers)
         for header in headers:
-            if len(predB[header])==1:
-                x=min(predB[header])
-                if x not in loops[header] and sucB[x]=={header}:
+            outside=predB[header].difference(loops[header])#the predecessor blocks of header outside its loop
+            if len(outside)==1:
+                x=min(outside)
+                if sucB[x]=={header}:
                     preheader[header]=x
         headers=[each for each in headers if preheader[each]!=-1]
         headers.sort(key=lambda each:len(loops[each]))
@@ -602,6 +604,7 @@ class Generator:
 
         #LICM core
         for header in headers:
+            print(header,preheader[header])
             while True:
                 flag=0
                 for inloop_block in loops[header]:
@@ -617,6 +620,7 @@ class Generator:
                     if len(discards)>0:
                         flag=1
                         for blockop in discards:
+                            print(blockop)
                             block_op[inloop_block].discard(blockop)
                             name=blockop.op[0]
                             defBlock[self.varId[name]]=preheader[header]#now defined in preheader
