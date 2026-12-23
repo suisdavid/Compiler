@@ -275,7 +275,12 @@ class Generator:
             if not type.startswith("%") or type=="%Vec":
                 return False 
             size=util.GetAllocSize(type[1:])
-            return size>=4 and size<=24
+            if size<4 or size>24:
+                return False
+            for each in util.FIELDTYPES[type[1:]]:
+                if each not in ['i32','i1','ptr']:
+                    return False
+            return True
         def Find(name:str)->str|None: #union set find
             if name not in fa:
                 return None
@@ -318,9 +323,16 @@ class Generator:
                 if name in roots or name in values:#ret a struct or a struct addr
                     discards[Find(name)]=1
             elif op[0]=='store':
-                name=op[2]
+                name,base=op[2],op[4]
                 if name in roots:#store a struct addr directly into another ptr
                     discards[Find(name)]=1
+                elif name in values and base in roots:
+                    u,v=Find(name),Find(base)
+                    fa[u]=v
+                    if u in discards:
+                        discards[v]=1
+                
+
 
             elif op[0]=='call':
                 for i in range(4,len(op),2):
@@ -346,7 +358,7 @@ class Generator:
                     if name in fields and Find(name) not in discards:
                         newops.pop()
                         base,offset=op[5],int(op[-1])
-                        replace[name]=Part(base,offset//4)
+                        replace[name]=Part(base,offset)
                 elif opcode=='load':
                     structType,base=op[3],op[5]
                     if name in values and Find(name) not in discards:

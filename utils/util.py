@@ -8,6 +8,8 @@ class Util:
         self.paramStart=12
         self.SIZE={"Vec":12,"Internal.Unit":0}
         self.OFFSETS={"Vec":[0,4,8],"Internal.Unit":[]}#structName(str) to list[int](field offsets)
+        self.FIELDTYPES={"Vec":['i32','i32','ptr'],"Internal.Unit":[]}#structName(str) to list[int](field offsets)
+                
         self.useregs=['t0','t1','t2','s0','s1','s2','s3','s4','s5','s6','s7','s8','s9','s10','s11']#a2-a7 are reserved for function params
         self.stack_offset_register='a0'
         self.memcpy_reserved='a1'

@@ -1077,6 +1077,7 @@ class Builder:
                 size+=4-size%4
             util.SIZE[structName]=size
             util.OFFSETS[structName]=field_offsets
+            util.FIELDTYPES[structName]=[util.GetAllocType(each) for each in field_types]
             self.StructDefinitions[structName]=IRStruct(identifier=structName,field_names=field_names,field_types=field_types,size=size)
 
 
