@@ -40,9 +40,9 @@ if __name__=="__main__":#python3 main.py --stage --(not-inline) <stage> <input_f
         print("no file path provided!")
         sys.exit(1)
     inline=True
-    if '--not-inline' in sys.argv:
+    if '--no-inline' in sys.argv:
         inline=False
-        sys.argv.pop(sys.argv.index("--not-inline"))
+        sys.argv.pop(sys.argv.index("--no-inline"))
     if sys.argv[1]!='--stage':
         print("unrecognized format")
         sys.exit(1)
