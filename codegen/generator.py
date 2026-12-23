@@ -88,7 +88,7 @@ class Generator:
         offset=util.s32(offset)
         if offset>=-2048 and offset<2048:
             self.Emit(Opcode.ADDI,rd,0,offset)
-            return
+            return rd
         if offset>=0:
             if offset%4096>=2048:
                 self.Emit(Opcode.LUI,rd,(offset>>12)+1)
