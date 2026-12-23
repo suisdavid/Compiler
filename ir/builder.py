@@ -1207,7 +1207,7 @@ class Builder:
         self.FunctionDefinitions['main']=IRFunction(identifier='main',retType='i32',param_names=[],param_types=[],block='    call %Internal.Unit @rx_source_main( )\n    ret i32 0\n',scope=None,body=None)
         if self.inline:
             for functionName in self.FunctionDefinitions:
-                if functionName in ['print_i32','println_i32','get_i32','main','rx_source_main']:
+                if functionName in ['print_i32','println_i32','get_i32','main']:
                     continue
                 ops=self.FunctionDefinitions[functionName].block.split('\n')
                 for op in ops:
