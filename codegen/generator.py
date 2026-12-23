@@ -86,6 +86,9 @@ class Generator:
     def LoadConst(self,offset:int,available:int=0)->int:#load offset into the available temp register
         rd=util.regMap[util.tempregs[available]] 
         offset=util.s32(offset)
+        if offset>=-2048 and offset<2048:
+            self.Emit(Opcode.ADDI,rd,0,offset)
+            return
         if offset>=0:
             if offset%4096>=2048:
                 self.Emit(Opcode.LUI,rd,(offset>>12)+1)
@@ -964,17 +967,24 @@ class Generator:
                     r1=allocator.allocate(op[4])
                     r2=allocator.allocate(op[5])
                     pos=allocator.allocate(rd)
-                    if r1.const and r1.id<2048 and r1.id>=-2048 and opcode in ['add','and','or','xor']:#no immediates for shifts!
+                    if r1.const and r1.id<2048 and r1.id>=-2048 and opcode in ['add','and','or','xor']:
                         opcodeI=[Opcode.ADDI,Opcode.ANDI,Opcode.ORI,Opcode.XORI][['add','and','or','xor'].index(opcode)]
                         r2=self.PutInReg(r2,0)
                         self.ArithmeticEmit(opcodeI,pos,r2,r1.id)
-                    elif r2.const and r2.id<2048 and r2.id>-2048 and opcode in ['add','and','or','xor','sub']:
+                    elif r2.const and r2.id<2048 and r2.id>-2048 and opcode in ['add','and','or','xor','sub','shl','lshr','ashr']:
                         r1=self.PutInReg(r1,0)
                         if opcode=='sub':
                             self.ArithmeticEmit(Opcode.ADDI,pos,r1,-r2.id)
                         else:
-                            opcodeI=[Opcode.ADDI,Opcode.ANDI,Opcode.ORI,Opcode.XORI][['add','and','or','xor'].index(opcode)]
+                            opcodeI=[Opcode.ADDI,Opcode.ANDI,Opcode.ORI,Opcode.XORI,Opcode.SLLI,Opcode.SRLI,Opcode.SRAI][['add','and','or','xor','shl','lshr','ashr'].index(opcode)]
                             self.ArithmeticEmit(opcodeI,pos,r1,r2.id)
+                    elif opcode=='mul' and ((r1.const and util.Get2Log(r1.id)!=-1) or (r2.const and util.Get2Log(r2.id)!=-1)):#trivial optimization: replace mul with slli if possible
+                        if r1.const:
+                            r2=self.PutInReg(r2,0)
+                            self.ArithmeticEmit(Opcode.SLLI,pos,r2,util.Get2Log(r1.id))
+                        elif r2.const:
+                            r1=self.PutInReg(r1,0)
+                            self.ArithmeticEmit(Opcode.SLLI,pos,r1,util.Get2Log(r2.id))
                     else:
                         opcodeN=[Opcode.ADD,Opcode.SUB,Opcode.MUL,Opcode.AND,Opcode.OR,Opcode.XOR,Opcode.SLL,Opcode.SRL,Opcode.SRA,Opcode.DIV,Opcode.DIVU,Opcode.REM,Opcode.REMU][self.arithmeticOps.index(opcode)]
                         r1=self.PutInReg(r1,0)

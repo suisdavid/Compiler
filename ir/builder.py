@@ -173,7 +173,10 @@ class Builder:
             elif op in ['>>','<<']:
                 temp2=self.GenTempName()
                 opcode='shl' if op=='<<' else ('ashr' if type1.type in ['i32','isize'] else 'lshr')
-                self.block+=f'    {temp2} = and i32 {type2.identifier}, 31\n    {temp} = {opcode} i32 {type1.identifier}, {temp2}\n'
+                if type2.identifier.startswith("%"):
+                    self.block+=f'    {temp2} = and i32 {type2.identifier}, 31\n    {temp} = {opcode} i32 {type1.identifier}, {temp2}\n'
+                else:#constant
+                    self.block+=f'    {temp} = {opcode} i32 {type1.identifier}, {int(type2.identifier)%32}\n'
                                 
             return IRType(type=type1.type,identifier=temp),block_name
         

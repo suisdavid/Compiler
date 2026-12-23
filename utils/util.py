@@ -214,4 +214,11 @@ class Util:
 
     def IsVar(self,name:str)->bool:
         return name.startswith("%temp") or name.startswith("%var") or name.startswith("%param") or name.startswith("%prm") or name.startswith("%inline")
+
+    def Get2Log(self,x:int)->int:
+        for i in range(32):
+            if (1<<i)==x:
+                return i
+        return -1
+    
 util=Util()
