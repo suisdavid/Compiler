@@ -20,6 +20,7 @@ class Builder:
         self.StructDefinitions={}#structName(str)->IRStruct
         self.FunctionDefinitions={}#functionName(str)->IRFunction
         self.FunctionNewNames={}#functionName in checker->functionName in IR
+        self.callNum={}#the number of times a function is called
         self.checker=checker#already done SemanticCheck
         self.output=output#output_path
         self.inline=inline#whether inline
@@ -1038,9 +1039,11 @@ class Builder:
                 return self.ParseExpression(scope,statement.expression,block_name,break_name=break_name,continue_name=continue_name)[1]
 
 
-    def CanInline(self,block:str)->bool:#less than 50 lines and  no other calls
+    def CanInline(self,functionName:str,block:str)->bool:#less than 50 lines and  no other calls
+        if functionName in ['print_i32','println_i32','get_i32','main','rx_source_main']:#these functions cannot be made inline
+            return False
         lines=block.split('\n')
-        if len(lines)>300:
+        if len(lines)*self.callNum.get(functionName,0)>500:
             return False
         for i in range(len(lines)):
             op=list(filter(lambda x: x!='', lines[i].replace(',',' ').replace("="," = ").replace(" x ","x").split(' ')))
@@ -1204,10 +1207,18 @@ class Builder:
         self.FunctionDefinitions['main']=IRFunction(identifier='main',retType='i32',param_names=[],param_types=[],block='    call %Internal.Unit @rx_source_main( )\n    ret i32 0\n',scope=None,body=None)
         if self.inline:
             for functionName in self.FunctionDefinitions:
-                if functionName in ['print_i32','println_i32','get_i32','main','rx_source_main']:#these functions cannot be made inline
+                if functionName in ['print_i32','println_i32','get_i32','main','rx_source_main']:
                     continue
+                ops=self.FunctionDefinitions[functionName].block.split('\n')
+                for op in ops:
+                    op=op.split(' ')
+                    for each in op:
+                        if each.startswith("@") and each.endswith("("):
+                            name=each[1:-1]
+                            self.callNum[name]=self.callNum.get(each[1:-1],0)+1
+            for functionName in self.FunctionDefinitions:
                 block=self.FunctionDefinitions[functionName].block
-                if self.CanInline(block):
+                if self.CanInline(functionName,block):
                     util.inlineMap[functionName]=util.inlinePrune(block)
         #output
         with open(self.output,"w") as f:
