@@ -315,7 +315,7 @@ class Generator:
                         fa[name]=Find(base)
                 elif opcode=='call':
                     for i in range(6,len(op),2):
-                        if op[i-1]=='ptr' and op[i] in roots:#pass a struct addr 
+                        if op[i] in roots or op[i] in values:#pass a struct addr or a struct
                             discards[Find(op[i])]=1
 
             elif op[0]=='ret':
@@ -326,17 +326,21 @@ class Generator:
                 name,base=op[2],op[4]
                 if name in roots:#store a struct addr directly into another ptr
                     discards[Find(name)]=1
-                elif name in values and base in roots:
-                    u,v=Find(name),Find(base)
-                    fa[u]=v
-                    if u in discards:
-                        discards[v]=1
+                elif name in values:
+                    if base in roots:
+                        u,v=Find(name),Find(base)
+                        fa[u]=v
+                        if u in discards:
+                            discards[v]=1
+                    else:
+                        discards[Find(name)]=1
+                elif base in roots:
+                    discards[Find(base)]=1
+
                 
-
-
             elif op[0]=='call':
                 for i in range(4,len(op),2):
-                    if op[i-1]=='ptr' and op[i] in fa:#pass a struct addr 
+                    if op[i] in roots or op[i] in values:#pass a struct addr or a struct
                         discards[Find(op[i])]=1
         newops=[]
         replace={}
