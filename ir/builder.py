@@ -140,7 +140,7 @@ class Builder:
                     self.block+=f'   {res} = xor i1 {temp}, true\n'
                     return IRType(type='bool',identifier=res),block_name
             
-            elif op in [">","<","<=",">="]:
+            elif op in [">","<","<=",">="]: 
                 self.AutoDereference(type1)
                 self.AutoDereference(type2)
                 if type1.type in ["i32","isize"]:
