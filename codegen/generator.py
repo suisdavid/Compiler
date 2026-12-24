@@ -767,7 +767,7 @@ class Generator:
                         newops.pop()
                     else:
                         seen[key]=op[0]
-            elif op[0]=='store' and op[4] not in self.alloca_used_in_other_ops:
+            elif op[0]=='store' and op[4] in self.weak_isalloca and op[4] not in self.alloca_used_in_other_ops:
                 slots[op[4]]=op[2]
             elif op[0].endswith(":"):#new block,empty seen
                 seen={}
@@ -788,7 +788,7 @@ class Generator:
         self.SROA()
         ###alloca optimization(need further polishing)
         isalloca={}
-        weak_isalloca={}
+        self.weak_isalloca={}
         storeName={}
         stored={}
         self.alloca_used_in_other_ops={}
@@ -800,7 +800,7 @@ class Generator:
         for op in self.ops:
             if op[0].startswith("%") or op[0] in ['store','call','ret','br']: #useful instruction
                 if op[0].startswith("%") and op[2]=='alloca':
-                    weak_isalloca[op[0]]=1
+                    self.weak_isalloca[op[0]]=1
                     if util.RegStorable(op[3]):
                         isalloca[op[0]]=1
                 elif op[0]=='store':
@@ -811,7 +811,7 @@ class Generator:
                     else:
                         stored[base]+=1
             for each in op:
-                if util.IsVar(each) and weak_isalloca.get(each):
+                if util.IsVar(each) and self.weak_isalloca.get(each):
                     if not ((op[0].startswith("%") and op[0]!=each and op[2]=='load') or (op[0]=='store' and op[2]!=each) or (op[0]==each and op[2]=='alloca')):
                         self.alloca_used_in_other_ops[each]=1
 
@@ -820,18 +820,18 @@ class Generator:
         for op in self.ops:
             newops.append(op.copy())
             if op[0].startswith("%"):
-                if op[2]=='alloca' and weak_isalloca.get(op[0]) and op[0] not in self.alloca_used_in_other_ops and stored.get(op[0])==1:
+                if op[2]=='alloca' and self.weak_isalloca.get(op[0]) and op[0] not in self.alloca_used_in_other_ops and stored.get(op[0])==1:
                     newops.pop()
                 elif op[2]=='load':
                     base=op[5]
-                    if weak_isalloca.get(base) and base not in self.alloca_used_in_other_ops and stored.get(base)==1:
+                    if self.weak_isalloca.get(base) and base not in self.alloca_used_in_other_ops and stored.get(base)==1:
                         value=storeName[base]
                         replace[op[0]]=replace.get(value,value)
                         newops.pop()
 
             elif op[0]=='store':
                 base=op[4]
-                if weak_isalloca.get(base) and base not in self.alloca_used_in_other_ops and stored.get(base)==1:#alloca used only once, replace
+                if self.weak_isalloca.get(base) and base not in self.alloca_used_in_other_ops and stored.get(base)==1:#alloca used only once, replace
                     newops.pop()
         self.ops=[]
         for i in range(len(newops)):
@@ -1273,7 +1273,59 @@ class Generator:
 
 
 
+    def DCE(self,ops:list[Op]):
+        replica=[-1]*32
+        def Find(x:int)->int:
+            if x>=0 and x<32:
+                while replica[x]!=-1:
+                    x=replica[x]
+            return x
+        
+        newops=[]
+        for op in ops:
+            op.r1=Find(op.r1)
+            op.r2=Find(op.r2)
+            newops.append(op)
+            if op.opcode in [Opcode.BLOCK,Opcode.JAL,Opcode.JALR,Opcode.BNE]:
+                replica=[-1]*32
+            elif op.opcode==Opcode.ADDI and op.r2==0: #can replicate register
+                if op.rd==op.r1:#dead code
+                    newops.pop()
+                else:
+                    replica[op.rd]=op.r1
+            elif op.opcode!=Opcode.SW:
+                replica[op.rd]=-1
+        discards=set()
+        lstDef=[-1]*32
+        used=[0]*32
+        ops=[]
+        for i in range(len(newops)):
+            op=newops[i]
+            if op.opcode in [Opcode.BLOCK,Opcode.JAL,Opcode.JALR,Opcode.BNE]:
+                lstDef=[-1]*32
+                used=[0]*32
+            elif op.opcode==Opcode.SW:
+                used[op.rd]=used[op.r1]=1
+            else:
+                if op.opcode!=Opcode.LUI:
+                    used[op.r1]=1
+                    if op.opcode not in [Opcode.ADDI,Opcode.ANDI,Opcode.ORI,Opcode.XORI,Opcode.SLLI,Opcode.SRLI,Opcode.SRAI,Opcode.SLTI,Opcode.SLTIU,Opcode.LW]:
+                        used[op.r2]=1
+                    if used[op.rd]==0 and lstDef[op.rd]!=-1:
+                        discards.add(lstDef[op.rd])
+                used[op.rd]=0
+                lstDef[op.rd]=i
+        for i in range(len(newops)):
+            if i not in discards:
+                ops.append(newops[i])
+
+
+
+
+
+    
     def Write(self,function:Function,f):#Output
+        self.DCE(function.ops)
         for op in function.ops:
             if op.opcode==Opcode.ADD:
                 f.write(util.prune1(f"add x{op.rd}, x{op.r1}, x{op.r2}"))
