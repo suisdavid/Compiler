@@ -12,6 +12,7 @@ class Generator:
             self.segOfUse=[set() for _ in range(32)]
             self.stk_offset=0
             self.rbp_offset=8#for rbp_addr and ret_addr
+            self.useParam=0
             self.varpos={}#varName to position(Position)
 
         def addUnit(self,varName:str):
@@ -189,7 +190,7 @@ class Generator:
                 caller_allocator.segOfUse[i].discard(min(caller_allocator.segOfUse[i]))
             if len(caller_allocator.segOfUse[i])>0:
                 x=min(caller_allocator.segOfUse[i])
-                if x[0]<=instructionId and x[1]>=instructionId:
+                if (x[0]<instructionId and x[1]>instructionId) or (x[1]==instructionId and i>=util.paramStart and i<util.paramStart+callee_allocator.useParam):#will be covered
                     conflict.append(i)
                     self.Emit(Opcode.SW,i,sp,len(conflict)*(-4))
         offset=len(conflict)*4+self.callOffset[callee]
@@ -261,6 +262,7 @@ class Generator:
             if size<=4 and 0 in freeParamRegs:
                 idx=freeParamRegs.index(0)
                 allocator.varpos[f"%param{i+1}"]=Position(reg=True,id=util.paramStart+idx)
+                allocator.useParam+=1
                 freeParamRegs[idx]=1
             else:
                 allocator.allocate(f"%param{i+1}",size,True)
@@ -883,6 +885,7 @@ class Generator:
             for j in range(r,l-1,-1):#reverse scanning to calculate liveBefore[I] and liveAfter[I]
                 liveAfter[j]=outB[i] if j==r else liveBefore[j+1]
                 liveBefore[j]=useI[j].union(liveAfter[j].difference(defI[j]))
+
         #calculate start,end by scanning liveBefore[j] U defI[j]
         self.start=[-1 for _ in range(self.varCnt)]
         self.end=[-1 for _ in range(self.varCnt)]
