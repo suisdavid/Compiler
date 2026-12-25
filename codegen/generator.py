@@ -1273,18 +1273,25 @@ class Generator:
 
 
 
-    def DCE(self,ops:list[Op]):
+    def DCE(self,ops:list[Op])->list[Op]:
         replica=[-1]*32
         def Find(x:int)->int:
             if x>=0 and x<32:
                 while replica[x]!=-1:
                     x=replica[x]
             return x
+        def Kill(rd:int):
+            replica[rd] = -1
+            for i in range(1, 32):
+                if replica[i] == rd:
+                    replica[i] = -1
         
         newops=[]
         for op in ops:
-            op.r1=Find(op.r1)
-            op.r2=Find(op.r2)
+            if op.opcode!=Opcode.LUI:
+                op.r1=Find(op.r1)
+            if op.opcode not in [Opcode.ADDI,Opcode.ANDI,Opcode.ORI,Opcode.XORI,Opcode.SLLI,Opcode.SRLI,Opcode.SRAI,Opcode.SLTI,Opcode.SLTIU,Opcode.SW,Opcode.LW,Opcode.JAL,Opcode.JALR,Opcode.LUI]:
+                op.r2=Find(op.r2)
             newops.append(op)
             if op.opcode in [Opcode.BLOCK,Opcode.JAL,Opcode.JALR,Opcode.BNE]:
                 replica=[-1]*32
@@ -1292,13 +1299,13 @@ class Generator:
                 if op.rd==op.r1:#dead code
                     newops.pop()
                 else:
+                    Kill(op.rd)
                     replica[op.rd]=op.r1
             elif op.opcode!=Opcode.SW:
-                replica[op.rd]=-1
+                Kill(op.rd)
         discards=set()
         lstDef=[-1]*32
         used=[0]*32
-        ops=[]
         for i in range(len(newops)):
             op=newops[i]
             if op.opcode in [Opcode.BLOCK,Opcode.JAL,Opcode.JALR,Opcode.BNE]:
@@ -1315,17 +1322,12 @@ class Generator:
                         discards.add(lstDef[op.rd])
                 used[op.rd]=0
                 lstDef[op.rd]=i
-        for i in range(len(newops)):
-            if i not in discards:
-                ops.append(newops[i])
-
-
-
+        return [newops[i] for i in range(len(newops)) if i not in discards]
 
 
     
     def Write(self,function:Function,f):#Output
-        self.DCE(function.ops)
+        function.ops=self.DCE(function.ops)
         for op in function.ops:
             if op.opcode==Opcode.ADD:
                 f.write(util.prune1(f"add x{op.rd}, x{op.r1}, x{op.r2}"))
@@ -1395,7 +1397,6 @@ class Generator:
  
 
 
-    
     def Generate(self):
         #register parameters
         for function in self.functions:
